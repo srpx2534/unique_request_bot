@@ -148,14 +148,14 @@ def _serp_oku(kelime: str, domain: str, mobil: bool) -> dict:
         `serp.serp_getir` ile ayni alanlari tasiyan sozluk.
     """
     if tarayici.kullanilabilir():
-        cevap = tarayici.serp_oku(kelime, mobil=mobil)
+        # Sayfa siniri kelimeden gelir; ayarsiz kelimede varsayilan 3.
+        cevap = tarayici.serp_oku(kelime, mobil=mobil, azami=havuz.kelime_azami(kelime))
         if cevap["result"] in ("ok", "not_found"):
             cevap["kaynak"] = "tarayici"
             cevap.setdefault("position", None)
             if cevap["result"] == "ok":
-                aranan = anahtar(domain)
                 for kayit in cevap["organik"]:
-                    if anahtar(str(kayit.get("link") or "")) == aranan:
+                    if tarayici._hedef_mi(str(kayit.get("link") or ""), domain):
                         cevap["position"] = kayit["position"]
                         break
                 else:

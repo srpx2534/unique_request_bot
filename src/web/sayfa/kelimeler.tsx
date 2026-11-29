@@ -37,6 +37,7 @@ type Kelime = {
   il_adi: string | null;
   volume: number | null;
   mobil: number;
+  azami_sayfa: number;
   state: string;
   geo_adet: number;
   son_sira: number | null;
@@ -91,6 +92,8 @@ export default function Kelimeler() {
   });
 
   const [mobil, setMobil] = useState(false);
+  // Kac sonuc sayfasi taransin; sunucu 1-10 arasina kirpar, varsayilan 3.
+  const [sayfa, setSayfa] = useState("3");
 
   function ekle(olay: FormEvent) {
     olay.preventDefault();
@@ -99,7 +102,7 @@ export default function Kelimeler() {
       return;
     }
     islem.mutate(
-      { yol: "/kelime", yontem: "POST", govde: { site_id: siteId, kelime: metin, kapsam, il: kapsam === "province" ? Number(il) : null, volume: hacim ? Number(hacim) : null, mobil } },
+      { yol: "/kelime", yontem: "POST", govde: { site_id: siteId, kelime: metin, kapsam, il: kapsam === "province" ? Number(il) : null, volume: hacim ? Number(hacim) : null, mobil, azami_sayfa: Math.min(10, Math.max(1, Number(sayfa) || 3)) } },
       { onSuccess: () => setMetin("") },
     );
   }
@@ -145,6 +148,10 @@ export default function Kelimeler() {
               </select>
             </label>
           ) : null}
+          <label className="w-28 text-sm">
+            <span className="text-solgun">Maks. sayfa</span>
+            <Girdi value={sayfa} onChange={(o) => setSayfa(o.target.value)} className="mt-1" />
+          </label>
           <label className="w-32 text-sm">
             <span className="text-solgun">Aylık hacim</span>
             <Girdi value={hacim} onChange={(o) => setHacim(o.target.value)} className="mt-1" />
@@ -159,7 +166,7 @@ export default function Kelimeler() {
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="text-left text-xs text-solgun">
-              <tr><th className="py-2">Kelime</th><th>Site</th><th>Kapsam</th><th>İl</th><th>Geo</th><th>Sıra</th><th>Hacim</th><th>Mod</th><th>Durum</th><th /></tr>
+              <tr><th className="py-2">Kelime</th><th>Site</th><th>Kapsam</th><th>İl</th><th>Geo</th><th>Sıra</th><th>Hacim</th><th>Mod</th><th>Sayfa</th><th>Durum</th><th /></tr>
             </thead>
             <tbody className="divide-y divide-kenar">
               {liste.data?.satirlar.map((k) => (
@@ -182,6 +189,7 @@ export default function Kelimeler() {
                       {k.mobil === 1 ? "Mobil" : "Web"}
                     </Dugme>
                   </td>
+                  <td className="text-solgun">{k.azami_sayfa}</td>
                   <td>
                     <div className="flex flex-col items-start gap-1">
                       <Etiket ton={DURUM_TON[k.state] ?? "notr"}>{k.state}</Etiket>
@@ -232,9 +240,14 @@ export default function Kelimeler() {
                 <option value="1">Mobil</option>
               </select>
             </label>
+            <label className="block text-sm">
+              <span className="text-solgun">Maks. sayfa (1-10)</span>
+              <Girdi value={duzenlenen.azami_sayfa} className="mt-1"
+                onChange={(o) => setDuzenlenen({ ...duzenlenen, azami_sayfa: Math.min(10, Math.max(1, Number(o.target.value) || 3)) })} />
+            </label>
             <div className="flex gap-2">
               <Dugme disabled={islem.isPending}
-                onClick={() => islem.mutate({ yol: `/kelime/${duzenlenen.id}`, yontem: "PATCH", govde: { kelime: duzenlenen.text, volume: duzenlenen.volume, mobil: duzenlenen.mobil === 1 } })}>
+                onClick={() => islem.mutate({ yol: `/kelime/${duzenlenen.id}`, yontem: "PATCH", govde: { kelime: duzenlenen.text, volume: duzenlenen.volume, mobil: duzenlenen.mobil === 1, azami_sayfa: duzenlenen.azami_sayfa } })}>
                 Kaydet
               </Dugme>
               <Dugme gorunum="sade" onClick={() => setDuzenlenen(null)}>Vazgeç</Dugme>

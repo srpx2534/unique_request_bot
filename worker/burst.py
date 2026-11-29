@@ -76,33 +76,30 @@ def burst_yap(
         # Adres dışarıdan geldiyse API'ye hiç gidilmez; burst daha hızlı başlar.
         serp_url = f"https://www.google.com/search?q={quote(sorgu)}"
     else:
-        # Hedef adres bir kez çözülür: 100 hit için 1000 API isteği gitmesin.
-        cozum = serp.serp_getir(sorgu, hedef_domain=hedef_domain, uule=uule)
+        # Hedef adres bir kez çözülür: 100 hit için 1000 arama gitmesin.
+        # Sıra tarayıcı önce: SERP API'si başka kohort döndürüyor ve tıklama
+        # canlı sıralamada olmayan bir adrese gidiyordu.
+        cozum = tarayici.serp_oku(
+            sorgu, domain=hedef_domain, azami=havuz.kelime_azami(sorgu), sehir=geo_slug)
+        if cozum["result"] in ("captcha", "error"):
+            # Tarayıcı düştü: API yedeği yalnızca adresi çözmek için kullanılır.
+            cozum = serp.serp_getir(sorgu, hedef_domain=hedef_domain, uule=uule)
         if cozum["result"] == "anahtar_yok":
             sonuc["result"] = "anahtar_yok"
             return sonuc
         if cozum["result"] not in ("ok", "not_found"):
-            # Geçici API hatası (timeout, 429, 5xx): hedef yok sayılmaz ve
-            # sayaç artmaz; yoksa tek bir 429 kelimeyi durdurabilirdi.
+            # Geçici hata (timeout, 429, 5xx): hedef yok sayılmaz ve sayaç
+            # artmaz; yoksa tek bir 429 kelimeyi durdurabilirdi.
             sonuc["result"] = "serp_hata"
             sonuc["hata"] = cozum.get("mesaj", "")
             return sonuc
-        if cozum["result"] == "not_found" or not cozum["position"]:
-            # API listesi canli SERP'ten sapabiliyor (ayni kelimede bos liste
-            # dondugu goruldu). Hedefi yok saymadan once tarayiciyla dogrulanir;
-            # boylece tek bir API sapmasi kelimeyi durdurmaz.
-            dogrula = tarayici.serp_oku(sorgu, domain=hedef_domain, azami=3)
-            konum = next(
-                (k["position"] for k in dogrula.get("organik") or []
-                 if anahtar(str(k.get("link") or "")) == anahtar(hedef_domain)),
-                None,
-            )
-            if konum:
-                cozum = {**dogrula, "position": konum}
-            elif dogrula["result"] in ("captcha", "error"):
-                sonuc["result"] = "serp_hata"
-                sonuc["hata"] = dogrula.get("mesaj", "")
-                return sonuc
+        konum = next(
+            (k["position"] for k in cozum.get("organik") or []
+             if tarayici._hedef_mi(str(k.get("link") or ""), hedef_domain)),
+            None,
+        )
+        if konum:
+            cozum["position"] = konum
         if cozum["result"] == "not_found" or not cozum["position"]:
             sonuc["result"] = "hedef_yok"
             # Hic hit atilmadi: kayip sayisi adet degil, hedef_yok olarak yazilir.
@@ -244,7 +241,10 @@ def burst_yap(
     # sağlıklı iş yanlışlıkla burst_hata yazıyordu.
     atilan = len(sonuc["hits"])
     # Hic basarili hit yoksa saglayici calismiyor demektir: kelime durur.
-    if atilan and sonuc["ok"] == 0:
+    proxy_yok = sum(1 for h in sonuc["hits"] if h.get("mesaj") == "proxy yok")
+    # Hepsi "proxy yok" ise sorun sitede degil havuzda: kelime durdurulmaz,
+    # yoksa tek bir havuz boslugunda kelime kalici olarak duruyordu.
+    if atilan and sonuc["ok"] == 0 and proxy_yok < atilan:
         saglik_db.saglayici_yok_dur(sorgu, hedef_domain)
     if atilan and sonuc["ok"] / atilan < BASARI_ESIGI:
         saglik_db.uyari(

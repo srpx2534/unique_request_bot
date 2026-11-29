@@ -30,7 +30,8 @@ yonlendirici.get("/", async (istek, yanit) => {
 
   const toplam = await tek<{ sayi: number }>(`SELECT COUNT(*) AS sayi FROM keyword k JOIN site s ON s.id = k.site_id ${nerede}`, degerler);
   const satirlar = await sorgu(
-    `SELECT k.id, k.site_id, s.domain, k.text, k.geo_scope, k.home_geo, k.tier, k.mobil, k.state,
+    `SELECT k.id, k.site_id, s.domain, k.text, k.geo_scope, k.home_geo, k.tier, k.mobil,
+            k.azami_sayfa, k.state,
             k.created_at,
             (SELECT COUNT(*) FROM keyword_geo g WHERE g.keyword_id = k.id) AS geo_adet,
             (SELECT p.rank FROM position p WHERE p.keyword_id = k.id AND p.channel = 'clean'

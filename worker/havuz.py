@@ -151,23 +151,25 @@ def oranlari_oku() -> dict[str, int]:
     _oran_onbellek_ts = time.monotonic()
     return dict(sonuc)
 
-def _aday_sorgusu(geo_kodu: int | None) -> str:
+def _aday_sorgusu(geo_kodu: int | None, yedek: bool = False) -> str:
     """Uygun sağlayıcıyı seçen sorguyu kurar.
 
     A-Res: -LOG(RAND()) / weight sıralaması ağırlıklı tek seçim verir (§5).
     Karantinadaki ve kimlik bilgisi eksik sağlayıcılar dışarıda kalır.
     """
-    kosullar = [
-        "kind = %s",
-        "state = 'active'",
-        # Ya tam kimlik ya hiç kimlik: yarım kimlikli satır işe yaramaz.
+    kosullar = ["kind = %s"]
+    # Yedek turda karantinadakiler de aday olur: tek saglayici karantinaya
+    # girince havuz tamamen kapaniyor ve burst'ler proxy'siz cikiyordu.
+    kosullar.append("state IN ('active', 'quarantine')" if yedek else "state = 'active'")
+    # Ya tam kimlik ya hiç kimlik: yarım kimlikli satır işe yaramaz.
+    kosullar.append(
         "((kullanici IS NOT NULL AND sifre IS NOT NULL)"
-        " OR (kullanici IS NULL AND sifre IS NULL))",
-        "gateway IS NOT NULL",
-        "(quarantine_until IS NULL OR quarantine_until < NOW(3))",
-        # Kotasi dolmus saglayici yeni hit almaz; kota yoksa hep uygundur.
-        "(quota_bytes IS NULL OR bytes_month < quota_bytes)",
-    ]
+        " OR (kullanici IS NULL AND sifre IS NULL))")
+    kosullar.append("gateway IS NOT NULL")
+    if not yedek:
+        kosullar.append("(quarantine_until IS NULL OR quarantine_until < NOW(3))")
+    # Kotasi dolmus saglayici yeni hit almaz; kota yoksa hep uygundur.
+    kosullar.append("(quota_bytes IS NULL OR bytes_month < quota_bytes)")
     if geo_kodu is not None:
         kosullar.append("city_capable = 1")
         kosullar.append(
@@ -177,7 +179,9 @@ def _aday_sorgusu(geo_kodu: int | None) -> str:
     return (
         "SELECT id, name, gateway, kullanici, sifre, ulke FROM provider WHERE "
         + " AND ".join(kosullar)
-        + " ORDER BY (ulke = 'TR') DESC, -LOG(RAND()) / weight LIMIT 1"
+        + (" ORDER BY (state = 'active') DESC, (ulke = 'TR') DESC,"
+           " -LOG(RAND()) / GREATEST(weight, 1) LIMIT 1" if yedek
+           else " ORDER BY (ulke = 'TR') DESC, -LOG(RAND()) / weight LIMIT 1")
     )
 
 
@@ -219,24 +223,26 @@ def sec_mod(
             # bütün türlerde tükenmeden ulusal havuza inilmez (C61). İl seçili
             # değilse `kodlar` yalnızca (None,) olur ve doğrudan TR geneli gelir.
             kodlar = (geo_kodu, None) if geo_kodu else (None,)
-            for kod in kodlar:
-                # İl hedefli denemede kimse yoksa ulusal sorguya düşülür (C17).
-                for tur in sira:
-                    sorgu = _aday_sorgusu(kod)
-                    parametreler = (tur, kod) if kod is not None else (tur,)
-                    imlec.execute(sorgu, parametreler)
-                    kayit = imlec.fetchone()
-                    if kayit:
-                        saglayici_id, ad, gateway, kullanici, sifre, ulke = kayit
-                        mod = "city" if kod else ("tr_fallback" if ulke == "TR" else "yabanci")
-                        # Yabanci cikista ulke parametresi saglayicinin kendi ulkesi
-                        # olur; TR yollarinda sabit TR yazilir (C40). Ulke yoksa
-                        # parametre hic yazilmaz, karari saglayici verir.
-                        cikis_ulke = "TR" if mod in ("city", "tr_fallback") else ulke
-                        return saglayici_id, proxy.dize(
-                            gateway, kullanici, sifre, cikis_ulke,
-                            geo_slug, bicim=proxy.bicim_bul(ad)
-                        ), mod, tur
+            # Once aktifler; havuz bossa ikinci tur karantinadakileri dener.
+            for yedek in (False, True):
+                for kod in kodlar:
+                    # İl hedefli denemede kimse yoksa ulusal sorguya düşülür (C17).
+                    for tur in sira:
+                        sorgu = _aday_sorgusu(kod, yedek)
+                        parametreler = (tur, kod) if kod is not None else (tur,)
+                        imlec.execute(sorgu, parametreler)
+                        kayit = imlec.fetchone()
+                        if kayit:
+                            saglayici_id, ad, gateway, kullanici, sifre, ulke = kayit
+                            mod = "city" if kod else (
+                                "tr_fallback" if ulke == "TR" else "yabanci")
+                            # Yabanci cikista ulke parametresi saglayicinin kendi
+                            # ulkesi olur; TR yollarinda sabit TR yazilir (C40).
+                            cikis_ulke = "TR" if mod in ("city", "tr_fallback") else ulke
+                            return saglayici_id, proxy.dize(
+                                gateway, kullanici, sifre, cikis_ulke,
+                                geo_slug, bicim=proxy.bicim_bul(ad)
+                            ), mod, tur
     except Exception:  # noqa: BLE001
         return None
     finally:
@@ -256,6 +262,37 @@ def kelime_mobil(kelime: str) -> bool:
             return bool(satir and satir[0])
     except Exception:  # noqa: BLE001
         return False
+    finally:
+        baglanti.close()
+
+
+AZAMI_SAYFA_VARSAYILAN = 3
+AZAMI_SAYFA_UST = 10
+
+
+def kelime_azami(kelime: str) -> int:
+    """Kelimenin taranacak azami sayfa sayisini verir.
+
+    Args:
+        kelime: Kelime metni.
+
+    Returns:
+        1 ile 10 arasi sayi; kayit yoksa ya da okunamazsa varsayilan 3.
+    """
+    try:
+        baglanti = _baglan()
+    except Exception:  # noqa: BLE001
+        return AZAMI_SAYFA_VARSAYILAN
+    try:
+        with baglanti.cursor() as imlec:
+            imlec.execute(
+                "SELECT azami_sayfa FROM keyword WHERE text = %s LIMIT 1", (kelime,))
+            satir = imlec.fetchone()
+            if satir and satir[0]:
+                return max(1, min(AZAMI_SAYFA_UST, int(satir[0])))
+            return AZAMI_SAYFA_VARSAYILAN
+    except Exception:  # noqa: BLE001
+        return AZAMI_SAYFA_VARSAYILAN
     finally:
         baglanti.close()
 

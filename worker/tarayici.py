@@ -504,7 +504,7 @@ def _git(sayfa, adres: str, deneme: int = 2):
     return None
 
 
-def _ara(sayfa, sorgu: str):
+def _ara(sayfa, sorgu: str, adres: str | None = None):
     """Aramayi yapar.
 
     `TARAYICI_YOL=adres` (varsayilan) dogrudan `/search`e gider: ayni proxy
@@ -521,9 +521,11 @@ def _ara(sayfa, sorgu: str):
     """
     if YOL == "adres":
         _iz("ara: adresle")
+        # Adres cagirandan gelir: `gs_lcrp`/`uule` orada ekleniyor ve kohortu
+        # belirleyen sey o. Burada yeniden kurulunca 1. sayfa onlarsiz gidiyordu.
         # `commit` + 20 sn: liste zaten `_sonuc_bekle` ile ayrica bekleniyor.
         # `domcontentloaded` olu IP'de 2x45 saniye yiyordu.
-        adres = f"{ARAMA_URL}?q={quote(sorgu)}&hl=tr&gl=tr"
+        adres = adres or f"{ARAMA_URL}?q={quote(sorgu)}&hl=tr&gl=tr"
         for deneme in range(2):
             try:
                 return sayfa.goto(adres, wait_until="commit", timeout=20_000)
@@ -812,7 +814,10 @@ def _tara(baglam, sorgu: str, domain: str | None, azami: int, sonuc: dict,
         basla = sira * SAYFA_BASI
         # Ulusal olcumde uule gonderilmez (66): IP cografyasi yeterli sinyal,
         # uule listeyi baska kumeye dusuruyordu. gl/hl dil ve ulke sinyalidir.
-        adres = f"{ARAMA_URL}?q={quote(sorgu)}&start={basla}&hl=tr&gl=tr"
+        # `start=0` bile kohortu degistiriyor: 1. sayfada hic yazilmaz.
+        adres = f"{ARAMA_URL}?q={quote(sorgu)}&hl=tr&gl=tr"
+        if sira:
+            adres += f"&start={basla}"
         if uule:
             adres += f"&uule={uule}"
         if GS_LCRP and GS_LCRP != "0":
@@ -824,7 +829,7 @@ def _tara(baglam, sorgu: str, domain: str | None, azami: int, sonuc: dict,
             # `TARAYICI_YOL=adres` iken dogrudan adres, `kutu` iken ana
             # sayfadan yazilarak gidilir (bkz. `_ara`).
             _iz(f"sayfa 1: {YOL}")
-            yanit = _ara(sayfa, sorgu)
+            yanit = _ara(sayfa, sorgu, adres)
         else:
             # Sonraki sayfalar "Sonraki" baglantisiyla gecilir.
             _iz(f"sayfa {sira + 1}: sonraki baglantisi")
@@ -846,7 +851,7 @@ def _tara(baglam, sorgu: str, domain: str | None, azami: int, sonuc: dict,
                 except Exception:  # noqa: BLE001
                     pass
             _bekle(sayfa, 1_500)
-            yanit = _ara(sayfa, sorgu) if sira == 0 else _git(sayfa, adres)
+            yanit = _ara(sayfa, sorgu, adres) if sira == 0 else _git(sayfa, adres)
         if _duvar_mi(sayfa, yanit):
             sonuc["result"] = "captcha"
             sonuc["mesaj"] = "duvar: /sorry/"
@@ -907,6 +912,9 @@ def _tara(baglam, sorgu: str, domain: str | None, azami: int, sonuc: dict,
             _hedef_mi(str(k["link"]), domain) for k in sonuc["organik"]
         ):
             _iz("hedef bulundu")
+            # Erken donus: `ok` yalniz dongu sonunda yaziliyordu, hedef bulunan
+            # tur `error` sanilip cagiran tarafta cope atiliyordu.
+            sonuc["result"] = "ok"
             return sonuc
         if len(sonuc["organik"]) >= 100:
             break

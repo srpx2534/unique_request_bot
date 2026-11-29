@@ -66,10 +66,11 @@ def taklit(monkeypatch):
     monkeypatch.setattr(burst.saglik_db, "kota_isle", lambda *_a, **_k: None)
     monkeypatch.setattr(burst.saglik_db, "bayt_ekle", lambda *_a, **_k: None)
     monkeypatch.setattr(burst.saglik_db, "saglayici_yok_dur", lambda *_a, **_k: None)
-    # API "yok" dediginde tarayiciyla dogrulama yapilir; varsayilan olarak
-    # tarayici da bulamaz, testler bunu gerektiginde ezer.
+    # Hedef once tarayiciyla cozulur; varsayilan olarak hedef bulunur,
+    # "hedef yok" senaryolarinda test bunu ezer.
     monkeypatch.setattr(burst.tarayici, "serp_oku", lambda *_a, **_k: {
-        "result": "not_found", "organik": [], "url": "", "mesaj": ""})
+        "result": "ok", "organik": [{"position": 1, "link": "https://a.com/"}],
+        "url": "https://www.google.com/search?q=a", "mesaj": ""})
     return sayac
 
 
@@ -102,6 +103,8 @@ def test_hedef_yoksa_not_found_sayilir(taklit, monkeypatch) -> None:
         "result": "not_found", "position": None, "organik": [], "url": None,
         "profil": None, "kaynak": "api", "mesaj": "", "http_status": 200,
         "elapsed_ms": 1, "bytes": 1})
+    monkeypatch.setattr(burst.tarayici, "serp_oku", lambda *_a, **_k: {
+        "result": "not_found", "organik": [], "url": "", "mesaj": ""})
     sonuc = burst.burst_yap("a", "yok.com", 5)
     assert sonuc["result"] == "hedef_yok"
     # Hit atılmadığı için kayıp not_found değil, hedef_yok olarak sayılır.

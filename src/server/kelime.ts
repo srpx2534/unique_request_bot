@@ -12,7 +12,8 @@ import { denetim } from "./denetim.js";
 import { islem, sorgu, tek, yaz } from "./veritabani.js";
 import { kelimeSil } from "./silme.js";
 import {
-  SAYFA_UST, SAYFA_VARSAYILAN, eklemeSemasi, geoUret, guncellemeSemasi, kimlik,
+  SAYFA_SAYISI_VARSAYILAN, SAYFA_UST, SAYFA_VARSAYILAN,
+  eklemeSemasi, geoUret, guncellemeSemasi, kimlik,
 } from "./kelime_ortak.js";
 import { yonlendirici as listeYonlendirici } from "./kelime_liste.js";
 import { yonlendirici as ozetYonlendirici } from "./kelime_ozet.js";
@@ -36,8 +37,10 @@ yonlendirici.post("/kelime", async (istek, yanit) => {
   try {
     kelimeId = await islem(async (baglanti) => {
       const [sonuc] = await baglanti.execute(
-        "INSERT INTO keyword (site_id, text, geo_scope, home_geo, tier, volume, mobil) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        [govde.site_id, govde.kelime, govde.kapsam, govde.il ?? null, govde.tier ?? null, govde.volume ?? null, govde.mobil ? 1 : 0],
+        "INSERT INTO keyword (site_id, text, geo_scope, home_geo, tier, volume, mobil, azami_sayfa) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [govde.site_id, govde.kelime, govde.kapsam, govde.il ?? null, govde.tier ?? null,
+         govde.volume ?? null, govde.mobil ? 1 : 0,
+         govde.azami_sayfa ?? SAYFA_SAYISI_VARSAYILAN],
       );
       return (sonuc as { insertId: number }).insertId;
     });
@@ -81,6 +84,10 @@ yonlendirici.patch("/kelime/:id", async (istek, yanit) => {
     alanlar.push("mobil = ?");
     degerler.push(govde.mobil ? 1 : 0);
   }
+  if (govde.azami_sayfa !== undefined) {
+    alanlar.push("azami_sayfa = ?");
+    degerler.push(govde.azami_sayfa);
+  }
   if (alanlar.length === 0) {
     yanit.status(400).json({ hata: "güncellenecek alan yok" });
     return;
@@ -121,7 +128,7 @@ yonlendirici.patch("/kelime/:id", async (istek, yanit) => {
   }
 
   await denetim(istek, "kelime-guncelle", "keyword", id);
-  yanit.json(await tek("SELECT id, site_id, text, tier, volume, mobil, state FROM keyword WHERE id = ?", [id]));
+  yanit.json(await tek("SELECT id, site_id, text, tier, volume, mobil, azami_sayfa, state FROM keyword WHERE id = ?", [id]));
 });
 
 yonlendirici.delete("/kelime/:id", async (istek, yanit) => {

@@ -300,8 +300,10 @@ def _sira_izle(monkeypatch) -> list:
     """Secim sirasini kaydeder; saglayici bulunamaz, dongu sonuna kadar doner."""
     sira: list = []
 
-    def aday(kod):
-        sira.append(kod)
+    def aday(kod, yedek=False):
+        # Yedek tur ayni kodu tekrar sorar; sira izi yalniz normal turu tutar.
+        if not yedek:
+            sira.append(kod)
         return "SELECT 1"
 
     monkeypatch.setattr(havuz, "oranlari_oku", lambda: {"oran_residential": 100, "oran_mobil": 0, "oran_datacenter": 0})

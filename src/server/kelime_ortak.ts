@@ -5,6 +5,9 @@ import { islem, sorgu } from "./veritabani.js";
 
 export const SAYFA_VARSAYILAN = 50;
 export const SAYFA_UST = 200;
+// Kelime basina taranacak azami sonuc sayfasi (1 sayfa = 10 sonuc).
+export const SAYFA_SAYISI_VARSAYILAN = 3;
+export const SAYFA_SAYISI_UST = 10;
 
 export const eklemeSemasi = z
   .object({
@@ -15,6 +18,7 @@ export const eklemeSemasi = z
     tier: z.number().int().min(1).max(3).nullable().optional(),
     volume: z.number().int().positive().nullable().optional(),
     mobil: z.boolean().optional(),
+    azami_sayfa: z.number().int().min(1).max(SAYFA_SAYISI_UST).optional(),
   })
   .refine((v) => (v.kapsam === "province" ? Boolean(v.il) : !v.il), {
     message: "province icin il zorunlu, national icin bos olmali",
@@ -26,6 +30,7 @@ export const guncellemeSemasi = z.object({
   tier: z.number().int().min(1).max(3).nullable().optional(),
   volume: z.number().int().positive().nullable().optional(),
   mobil: z.boolean().optional(),
+  azami_sayfa: z.number().int().min(1).max(SAYFA_SAYISI_UST).optional(),
 });
 
 export function kimlik(deger: string | undefined): number | null {
