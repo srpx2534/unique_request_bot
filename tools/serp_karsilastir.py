@@ -53,7 +53,6 @@ def main() -> int:
     ayar.add_argument("--sadece-yerel", action="store_true", help="proxy'ye girmeden yerel listeyi yaz")
     ayar.add_argument("--dok", action="store_true", help="proxy listesini de yaz")
     ayar.add_argument("--deneme", type=int, default=3, help="en fazla kac kez aranir")
-    ayar.add_argument("--deneme", type=int, default=3, help="en fazla kac kez aranir")
     secim = ayar.parse_args()
 
     if secim.temiz:
@@ -98,8 +97,6 @@ def main() -> int:
             print(f"bulunabilirlik: {var}/{len(hedef)}")
         return 0
     en_iyi: tuple[int, dict, dict] | None = None
-    for deneme in range(1, secim.deneme + 1):
-        en_iyi: tuple[int, dict, dict] | None = None
     for deneme in range(1, secim.deneme + 1):
         uzak = tarayici.serp_oku(secim.kelime, azami=secim.sayfa, sehir=secim.sehir,
                                  isinma_aralik=(3_000, 5_000))
