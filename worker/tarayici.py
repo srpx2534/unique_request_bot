@@ -88,7 +88,10 @@ COZUM_SINIRI = 0  # sayfa basina en fazla kac /goto adresi cozulur  # duvarda en
 # Onay cerezleri (2024 SOCS/CONSENT) artik duvari acmiyor; taze profilde hic
 # cerez gondermemek daha iyi sonuc veriyor. Baslik seti onay duvarini zaten
 # asiyor, bu yuzden liste bos.
-ONAY_CEREZLERI: list[dict] = []
+ONAY_CEREZLERI: list[dict]
+# 2024 tarihli SOCS/CONSENT duvari acmiyor; taze profilde cerez gondermemek
+# daha iyi sonuc veriyor, baslik seti onay duvarini zaten asiyor.
+ONAY_CEREZLERI = [] = []
 MASUSTU = {"width": 1366, "height": 768}
 MOBIL = {"width": 412, "height": 915}
 # Organik sonuc baglantilari: baslik (h3) tasiyan ve arama kutusunun icinde
@@ -252,6 +255,27 @@ def _goto_coz(baglam, adres: str) -> str:
         return ""
     return son
 
+def _anahtar(adres: str) -> str:
+    """Benzersizlik anahtari.
+
+    Google Sites sonuclari ayni kok alani (`google.com`) tasiyor; hepsi tek
+    satira dusmesin diye yol da anahtara katilir. Diger adreslerde kok yeter.
+
+    Args:
+        adres: Sonuc adresi.
+
+    Returns:
+        Karsilastirma anahtari.
+    """
+    k = kok(adres)
+    if k != "google.com":
+        return k
+    try:
+        parca = urlparse(adres if "://" in adres else f"https://{adres}")
+    except ValueError:
+        return k
+    return f"google.com{parca.path.rstrip('/')}"
+
 
 def _temizle(adresler: list[str], cozucu=None) -> list[dict]:
     """Adres listesini benzersiz kok ve 1 tabanli siraya cevirir.
@@ -288,10 +312,10 @@ def _temizle(adresler: list[str], cozucu=None) -> list[dict]:
             adres = _cite_kok(cite)
         if not adres or _google_mu(adres):
             continue
-        k = kok(adres)
-        if not k or k in gorulen:
+        anahtar = _anahtar(adres)
+        if not anahtar or anahtar in gorulen:
             continue
-        gorulen.add(k)
+        gorulen.add(anahtar)
         kayitlar.append({
             "position": len(kayitlar) + 1,
             "baslik": baslik,
@@ -339,7 +363,7 @@ def _baglam_ac(p, headless: bool, proxy_ayar, olcek, ua):
     baglam.add_init_script(GIZLE_JS)
     # Kabul gormus Google cerez seti varsa onay cerezleri yerine o yuklenir:
     # arama isitilmis kimlikten cikar ve her IP icin tarayici isitmasi gerekmez.
-    if not guven.uygula(baglam):
+    if not guven.uygula(baglam) and ONAY_CEREZLERI:
         baglam.add_cookies(ONAY_CEREZLERI)
     return baglam
 
@@ -437,7 +461,6 @@ def _sonraki(sayfa) -> bool:
 
 
 def _tara(baglam, sorgu: str, domain: str | None, azami: int, sonuc: dict,
-          elle: bool = False,
           isinma_aralik: tuple[int, int] | None = None) -> dict:
     """Sayfalari gezer ve organik kayitlari toplar.
 
@@ -447,7 +470,6 @@ def _tara(baglam, sorgu: str, domain: str | None, azami: int, sonuc: dict,
         domain: Hedef alan adi; bulununca tarama kesilir.
         azami: En fazla sayfa.
         sonuc: Doldurulacak sozluk.
-        elle: Duvar cikarsa elle cozme beklenir (gorunur pencere).
         isinma_aralik: Isinma bekleme araligi; None ise ayardan okunur.
 
     Returns:
@@ -484,16 +506,6 @@ def _tara(baglam, sorgu: str, domain: str | None, azami: int, sonuc: dict,
             if not _bekle(sayfa, DUVAR_BEKLEME_MS * deneme):
                 break
             yanit = _git(sayfa, adres)
-            sonuc["url"] = sayfa.url
-        if "/sorry/" in sayfa.url and elle:
-            # Gorunur pencerede kullanici kutuyu isaretler; cozulunce Google
-            # kendisi arama sayfasina dondurur, en cok 90 saniye beklenir.
-            _iz("sayfa: elle cozme bekleniyor")
-            for _ in range(12):
-                if not _bekle(sayfa, 5_000):
-                    break
-                if "/sorry/" not in sayfa.url:
-                    break
             sonuc["url"] = sayfa.url
         if "/sorry/" in sayfa.url:
             sonuc["result"] = "captcha"
@@ -622,25 +634,7 @@ def serp_oku(
                     except Exception:  # noqa: BLE001
                         pass
 
-                # 2) duvarda gorunur pencere: elle cozulunce duvar kalkar.
-                if sonuc["result"] == "captcha" and deneme == IP_DENEME:
-                    try:
-                        baglam = _baglam_ac(p, False, proxy_ayar, olcek, ua)
-                    except Exception as hata:  # noqa: BLE001
-                        # Sunucuda X yoksa gorunur pencere acilamaz; gizli sonuc kalir.
-                        sonuc["mesaj"] = f"gorunur pencere acilmadi: {hata}"[:200]
-                    else:
-                        try:
-                            sonuc = _tara(baglam, sorgu, domain, azami, sonuc, elle=True, isinma_aralik=isinma_aralik)
-                            if sonuc["organik"]:
-                                guven.kaydet(baglam.cookies())
-                        finally:
-                            try:
-                                baglam.close()
-                            except Exception:  # noqa: BLE001
-                                pass
-
-                if sonuc["result"] == "captcha" and deneme == IP_DENEME:
+                if sonuc["result"] == "captcha":
                     # Set reddedildi: ust uste reddedilirse bayatlar, isitmaya donulur.
                     guven.reddet()
                 if sonuc["result"] in ("captcha", "error"):

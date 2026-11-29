@@ -230,12 +230,13 @@ def test_guvenilen_set_onay_cerezlerinin_onune_gecer(monkeypatch, tmp_path):
     assert "SOCS" not in adlar
 
 
-def test_guven_yoksa_onay_cerezleri_eklenir(monkeypatch, tmp_path):
+def test_guven_yoksa_cerez_eklenmez(monkeypatch, tmp_path):
+    """Bayat onay cerezleri duvari aciyor: taze profilde cerez gonderilmez."""
     _guven_kur(monkeypatch, tmp_path)
     p = SahteP()
     tarayici._baglam_ac(p, True, None, tarayici.MASUSTU, tarayici.MASUSTU_UA)
     adlar = [c["name"] for c in p.eklenen]
-    assert "SOCS" in adlar and "CONSENT" in adlar
+    assert p.eklenen == []
 
 
 class SahteIstek:

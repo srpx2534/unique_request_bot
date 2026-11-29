@@ -1,4 +1,5 @@
 import json
+import sys
 import re
 import shutil
 import tempfile
@@ -10,7 +11,11 @@ from playwright.sync_api import sync_playwright
 
 KOK = Path(r"C:\Users\developer\Desktop\App\unique_request_bot")
 CIKTI = KOK / "veri" / "oylama_dene.json"
-KELIME = "erzurum escort"
+
+if len(sys.argv) < 2:
+    raise SystemExit("kullanim: python tools/oylama_dene.py <kelime>")
+KELIME = sys.argv[1]
+
 ULKE = "w+CAIQICIGVHVya2V5"
 EKLE = "&gl=tr&hl=tr"
 

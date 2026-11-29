@@ -4,7 +4,7 @@ Referans sabit liste degil, bu makinenin kendi IP'sinden yapilan aramadir;
 liste her seferinde degistigi icin ancak boyle dogru olur. Iki arama ayni
 profille, ayni dakikada kosar; tek fark proxy.
 
-Kullanim: python tools/serp_karsilastir.py "erzurum escort" [--sehir slug]
+Kullanim: python tools/serp_karsilastir.py "<kelime>" [--sehir slug]
 """
 
 from __future__ import annotations
@@ -51,6 +51,7 @@ def main() -> int:
     ayar.add_argument("--referans", type=Path, default=None, help="sabit referans dosyasi")
     ayar.add_argument("--temiz", action="store_true", help="gizli pencere gibi temiz profil")
     ayar.add_argument("--sadece-yerel", action="store_true", help="proxy'ye girmeden yerel listeyi yaz")
+    ayar.add_argument("--dok", action="store_true", help="proxy listesini de yaz")
     secim = ayar.parse_args()
 
     if secim.temiz:
@@ -100,6 +101,10 @@ def main() -> int:
     if uzak["result"] not in ("ok", "not_found"):
         print(f"proxy dustu: {uzak['mesaj'][:160]}")
         return 1
+
+    if secim.dok:
+        for kayit in uzak["organik"]:
+            print(f"  {kayit['position']}. {kayit.get('link')}")
 
     yerler: dict[str, int] = {}
     for kayit in uzak["organik"]:
