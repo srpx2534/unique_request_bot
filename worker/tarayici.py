@@ -255,6 +255,30 @@ def _goto_coz(baglam, adres: str) -> str:
         return ""
     return son
 
+def _cite_yol(cite: str) -> str:
+    """Gorunen adresten tam adres uretir.
+
+    Google Sites sonuclarinda yol ayirt edici oldugu icin korunur; diger
+    adreslerde kok alan adi yeter. `cite` yol izi bicimindedir
+    (`https://sites.google.com \u203a view \u203a x`), egik cizgiye cevrilir.
+
+    Args:
+        cite: Sonuc satirindan okunan gorunen adres.
+
+    Returns:
+        Tam adres ya da kok alan adi.
+    """
+    k = _cite_kok(cite)
+    if k != "sites.google.com":
+        return k
+    ham = (cite or "").strip()
+    for ayrac in ("\u203a", ">", " "):
+        ham = ham.replace(ayrac, "/")
+    ham = ham.split("://")[-1].split("?")[0].split("#")[0]
+    ham = "/".join(p for p in ham.split("/") if p)
+    return ham if ham.startswith("sites.google.com/") else k
+
+
 def _temizle(adresler: list[str], cozucu=None) -> list[dict]:
     """Adres listesini benzersiz kok ve 1 tabanli siraya cevirir.
 
@@ -287,7 +311,7 @@ def _temizle(adresler: list[str], cozucu=None) -> list[dict]:
             if duz and not _google_mu(duz):
                 adres = duz
         if not adres:
-            adres = _cite_kok(cite)
+            adres = _cite_yol(cite)
         if not adres or _google_mu(adres):
             continue
         anahtar_d = anahtar(adres)

@@ -28,7 +28,7 @@ from worker.serp_html import (
     serp_getir_html,
     sonuclari_ayikla as _sonuclari_ayikla,
 )
-from worker.serp_ortak import bos_sonuc as _bos_sonuc, kok as _kok
+from worker.serp_ortak import anahtar as _anahtar, bos_sonuc as _bos_sonuc, kok as _kok
 
 # Saglayici uclari (§8): Decodo birincil, Serper ve SearchApi yedek.
 API_URL = "https://data.decodo.com/v1/search"
@@ -200,7 +200,7 @@ def serp_getir(
         return sonuc
     sonuc["kaynak"] = saglayici
 
-    aranan = _kok(hedef_domain) if hedef_domain else ""
+    aranan = _anahtar(hedef_domain) if hedef_domain else ""
     toplam_ms = 0
 
     for sayfa in range(1, azami_sayfa + 1):
@@ -238,7 +238,7 @@ def serp_getir(
                 {"position": ofset + sira, "link": kayit.get("link") or kayit.get("url", "")}
             )
 
-        if aranan and any(_kok(k["link"]) == aranan for k in sonuc["organik"]):
+        if aranan and any(_anahtar(k["link"]) == aranan for k in sonuc["organik"]):
             break  # hedef bulundu, fazla sayfa harcanmaz
 
         # Sayfalar arası rastgele bekleme: sabit aralık da kalıp bırakıyor.
@@ -251,7 +251,7 @@ def serp_getir(
     sonuc["result"] = "ok"
     if aranan:
         for kayit in sonuc["organik"]:
-            if _kok(kayit["link"]) == aranan:
+            if _anahtar(kayit["link"]) == aranan:
                 sonuc["position"] = kayit["position"]
                 break
         else:

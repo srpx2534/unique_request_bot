@@ -166,12 +166,14 @@ def serp_getir_html(
     sonuc["bytes"] = len(yanit.content)
     sonuc["url"] = str(yanit.url)
 
+    # Duvar 429/503 ile ve kucuk govdeyle geliyor; durum kodundan ONCE
+    # bakilir, yoksa duvar "hata" sayilip saglayici bosuna zayiflatiliyordu.
+    if captcha_mi(sonuc["url"], html):
+        sonuc["result"] = "captcha"
+        return sonuc
     if yanit.status_code != 200:
         sonuc["result"] = "error"
         sonuc["mesaj"] = f"http {yanit.status_code}"
-        return sonuc
-    if captcha_mi(sonuc["url"], html):
-        sonuc["result"] = "captcha"
         return sonuc
 
     hostlar = sonuclari_ayikla(html)

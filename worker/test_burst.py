@@ -66,6 +66,10 @@ def taklit(monkeypatch):
     monkeypatch.setattr(burst.saglik_db, "kota_isle", lambda *_a, **_k: None)
     monkeypatch.setattr(burst.saglik_db, "bayt_ekle", lambda *_a, **_k: None)
     monkeypatch.setattr(burst.saglik_db, "saglayici_yok_dur", lambda *_a, **_k: None)
+    # API "yok" dediginde tarayiciyla dogrulama yapilir; varsayilan olarak
+    # tarayici da bulamaz, testler bunu gerektiginde ezer.
+    monkeypatch.setattr(burst.tarayici, "serp_oku", lambda *_a, **_k: {
+        "result": "not_found", "organik": [], "url": "", "mesaj": ""})
     return sayac
 
 
@@ -232,3 +236,20 @@ def test_arada_ana_sayfadan_girilir(taklit, monkeypatch) -> None:
 
     burst.burst_yap("a", "a.com", 1, hedef_url="https://a.com/derin/sayfa")
     assert gelen == ["https://a.com/"]
+
+
+def test_api_yok_dese_de_tarayici_bulursa_devam(taklit, monkeypatch) -> None:
+    """API listesi saparsa tarayici dogrular; hedef bulunursa hit atilir."""
+    monkeypatch.setattr(serp, "serp_getir", lambda *_a, **_k: {
+        "result": "not_found", "position": None, "organik": [], "url": None,
+        "profil": None, "kaynak": "api", "mesaj": "", "http_status": 200,
+        "elapsed_ms": 1, "bytes": 1})
+    monkeypatch.setattr(burst.tarayici, "serp_oku", lambda *_a, **_k: {
+        "result": "ok", "organik": [{"position": 2, "link": "https://a.com/x"}],
+        "url": "https://www.google.com/search?q=a", "mesaj": ""})
+
+    sonuc = burst.burst_yap("a", "a.com", 2)
+
+    assert sonuc["result"] == "ok"
+    assert sonuc["ok"] == 2
+    assert sonuc["hedef_yok"] == 0
