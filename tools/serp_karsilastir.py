@@ -50,6 +50,7 @@ def main() -> int:
     ayar.add_argument("--sayfa", type=int, default=2, help="taranacak sayfa sayisi")
     ayar.add_argument("--referans", type=Path, default=None, help="sabit referans dosyasi")
     ayar.add_argument("--temiz", action="store_true", help="gizli pencere gibi temiz profil")
+    ayar.add_argument("--sadece-yerel", action="store_true", help="proxy'ye girmeden yerel listeyi yaz")
     secim = ayar.parse_args()
 
     if secim.temiz:
@@ -64,7 +65,7 @@ def main() -> int:
         print("tarayici yok: playwright kurulu degil")
         return 1
 
-    if secim.referans:
+    if secim.referans and not secim.sadece_yerel:
         yerel_kume = liste_oku(secim.referans)[:20]
         print(f"referans dosyasi: {len(yerel_kume)} site")
     else:
@@ -76,8 +77,23 @@ def main() -> int:
             print(f"yerel dustu: {yerel['mesaj'][:160]}")
             return 1
         # Sozlesme olcusu ilk 20: derinlik farki orani bozuyordu.
-        yerel_kume = kume(yerel["organik"])[:20]
+        yerel_kume = kume(yerel["organik"])[:50 if secim.sadece_yerel else 20]
 
+    if secim.sadece_yerel:
+        print("--- yerel liste ---")
+        for sira, ad in enumerate(yerel_kume, 1):
+            print(f"  {sira}. {ad}")
+        if secim.referans:
+            hedef = liste_oku(secim.referans)[:20]
+            var = 0
+            for ad in hedef:
+                yer = yerel_kume.index(ad) + 1 if ad in yerel_kume else 0
+                if yer and yer <= 20:
+                    var += 1
+                etiket = "VAR" if yer and yer <= 20 else ("GEC" if yer else "YOK")
+                print(f"  {etiket}  {ad}" + (f" · sira {yer}" if yer else ""))
+            print(f"bulunabilirlik: {var}/{len(hedef)}")
+        return 0
     uzak = tarayici.serp_oku(secim.kelime, azami=secim.sayfa, sehir=secim.sehir,
                              isinma_aralik=(3_000, 5_000))
     print(f"proxy: {uzak['result']} · {len(uzak['organik'])} sonuc")

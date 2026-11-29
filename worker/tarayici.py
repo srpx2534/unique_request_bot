@@ -38,6 +38,10 @@ PROFIL = KOK / "veri" / "tarayici_profil"
 ARGUMANLAR = (
     "--disable-blink-features=AutomationControlled",
     "--disable-features=IsolateOrigins,site-per-process",
+    # HTTP/2 proxy tunelinde kilitleniyor: Data Impulse uzerinden google'da
+    # goto hic commit etmiyordu (about:blank), HTTP/1.1'de ayni istek 200
+    # donuyor. Arama sonucu ayni; yalniz tasima katmani degisiyor.
+    "--disable-http2",
     "--no-first-run", "--no-zygote", "--disable-gpu", "--hide-scrollbars",
     "--mute-audio", "--force-color-profile=srgb",
 )
@@ -50,6 +54,22 @@ Object.defineProperty(window.screen, 'width', {get: () => 1920});
 Object.defineProperty(window.screen, 'height', {get: () => 1080});
 Object.defineProperty(window.screen, 'colorDepth', {get: () => 24});
 """
+# Tarayicinin varsayilan basliklari Google'in duvarini aciyor: ayni proxy IP'sinde
+# curl 200 alirken chromium `/sorry/`e dusuyordu. Asagidaki set curl'un gercek
+# Chrome basliklariyla birebir ayni; tek tek hicbiri yetmiyor, set birlikte
+# duvari kaldiriyor. `sec-fetch-*` gezinme istegine ait degerlerdir.
+BASLIKLAR = {
+    "accept": ("text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,"
+               "image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"),
+    "accept-encoding": "gzip, deflate, br, zstd",
+    "accept-language": "en-US,en;q=0.9",
+    "cache-control": "max-age=0",
+    "priority": "u=0, i",
+    "sec-fetch-dest": "document",
+    "sec-fetch-mode": "navigate",
+    "sec-fetch-site": "none",
+    "sec-fetch-user": "?1",
+}
 MOBIL_UA = ("Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 "
              "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
 MASUSTU_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -60,17 +80,15 @@ SAYFA_BASI = 10  # Google tek sayfada 10 organik sonuc verir
 AZAMI_SAYFA = 10  # ilk 100 sira
 ZAMAN_ASIMI_MS = 45_000
 BEKLEME_MS = 2_500
-DUVAR_BEKLEME_MS = 10_000  # duvar sonrasi ilk bekleme; her denemede katlanir
-DUVAR_DENEME = 3
-IP_DENEME = 2  # zehirli sayfa ya da duvarda kac IP denenir
+DUVAR_BEKLEME_MS = 3_000  # duvar sonrasi kisa bekleme; asil cozum yeni IP
+DUVAR_DENEME = 1  # ayni IP'de israr etmek yavas: duvar gelince IP degisir
+IP_DENEME = 5  # duvar IP basina olasiliksal (~1/3 gecer): hizli IP degistirilir
 COZUM_SINIRI = 0  # sayfa basina en fazla kac /goto adresi cozulur  # duvarda en fazla kac kez beklenip yeniden denenir  # sonuc listesi JS ile kurulur, kisa bekleme yetmez
 # Onay duvarini atlar; cerezler oturum boyunca korunur.
-ONAY_CEREZLERI = [
-    {"name": "SOCS", "value": "CAISNQgQEitib3FfaWRlbnRpdHlmcm9udGVuZHVpc2VydmVyXzIwMjQwMzE5LjA4X3AxGgJlbiACGgYIgLC_rwY",
-     "domain": ".google.com", "path": "/"},
-    {"name": "CONSENT", "value": "YES+cb.20240101-00-p0.tr+FX+111",
-     "domain": ".google.com", "path": "/"},
-]
+# Onay cerezleri (2024 SOCS/CONSENT) artik duvari acmiyor; taze profilde hic
+# cerez gondermemek daha iyi sonuc veriyor. Baslik seti onay duvarini zaten
+# asiyor, bu yuzden liste bos.
+ONAY_CEREZLERI: list[dict] = []
 MASUSTU = {"width": 1366, "height": 768}
 MOBIL = {"width": 412, "height": 915}
 # Organik sonuc baglantilari: baslik (h3) tasiyan ve arama kutusunun icinde
@@ -315,7 +333,7 @@ def _baglam_ac(p, headless: bool, proxy_ayar, olcek, ua):
     baglam = p.chromium.launch_persistent_context(
         str(PROFIL), headless=headless, channel="chromium", proxy=proxy_ayar,
         locale="tr-TR", timezone_id="Europe/Istanbul", viewport=olcek,
-        user_agent=ua, args=list(ARGUMANLAR),
+        user_agent=ua, args=list(ARGUMANLAR), extra_http_headers=BASLIKLAR,
         ignore_default_args=["--enable-automation"],
     )
     baglam.add_init_script(GIZLE_JS)
@@ -419,7 +437,8 @@ def _sonraki(sayfa) -> bool:
 
 
 def _tara(baglam, sorgu: str, domain: str | None, azami: int, sonuc: dict,
-          elle: bool = False) -> dict:
+          elle: bool = False,
+          isinma_aralik: tuple[int, int] | None = None) -> dict:
     """Sayfalari gezer ve organik kayitlari toplar.
 
     Args:
@@ -429,6 +448,7 @@ def _tara(baglam, sorgu: str, domain: str | None, azami: int, sonuc: dict,
         azami: En fazla sayfa.
         sonuc: Doldurulacak sozluk.
         elle: Duvar cikarsa elle cozme beklenir (gorunur pencere).
+        isinma_aralik: Isinma bekleme araligi; None ise ayardan okunur.
 
     Returns:
         Guncellenmis sonuc sozlugu.
@@ -439,7 +459,7 @@ def _tara(baglam, sorgu: str, domain: str | None, azami: int, sonuc: dict,
     # ortak oldugu icin isitma etkisi korunur.
     _iz("isinma basliyor")
     isinma_sayfasi = baglam.new_page()
-    sonuc["isinma"] = isinma.tarayicida(isinma_sayfasi)["result"]
+    sonuc["isinma"] = isinma.tarayicida(isinma_sayfasi, aralik=isinma_aralik)["result"]
     _iz(f"isinma bitti: {sonuc['isinma']}")
     try:
         isinma_sayfasi.close()
@@ -469,7 +489,7 @@ def _tara(baglam, sorgu: str, domain: str | None, azami: int, sonuc: dict,
             # Gorunur pencerede kullanici kutuyu isaretler; cozulunce Google
             # kendisi arama sayfasina dondurur, en cok 90 saniye beklenir.
             _iz("sayfa: elle cozme bekleniyor")
-            for _ in range(18):
+            for _ in range(12):
                 if not _bekle(sayfa, 5_000):
                     break
                 if "/sorry/" not in sayfa.url:
@@ -603,7 +623,7 @@ def serp_oku(
                         pass
 
                 # 2) duvarda gorunur pencere: elle cozulunce duvar kalkar.
-                if sonuc["result"] == "captcha":
+                if sonuc["result"] == "captcha" and deneme == IP_DENEME:
                     try:
                         baglam = _baglam_ac(p, False, proxy_ayar, olcek, ua)
                     except Exception as hata:  # noqa: BLE001
@@ -620,7 +640,7 @@ def serp_oku(
                             except Exception:  # noqa: BLE001
                                 pass
 
-                if sonuc["result"] == "captcha":
+                if sonuc["result"] == "captcha" and deneme == IP_DENEME:
                     # Set reddedildi: ust uste reddedilirse bayatlar, isitmaya donulur.
                     guven.reddet()
                 if sonuc["result"] in ("captcha", "error"):
