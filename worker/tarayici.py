@@ -557,7 +557,7 @@ def _tara(baglam, sorgu: str, domain: str | None, azami: int, sonuc: dict,
             )
         _iz(f"sayfa {sira + 1}: toplam {len(sonuc['organik'])}")
         if domain and any(
-            kok(str(k["link"])) == kok(domain) for k in sonuc["organik"]
+            anahtar(str(k["link"])) == anahtar(domain) for k in sonuc["organik"]
         ):
             _iz("hedef bulundu")
             return sonuc

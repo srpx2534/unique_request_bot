@@ -375,7 +375,7 @@ def hedef_yok_sifirla(sorgu: str, domain: str | None) -> None:
     finally:
         _kapat(baglanti)
 
-HATA_ESIGI = 3
+HATA_ESIGI = 5
 
 
 def hata_isle(saglayici_id: int) -> None:
@@ -403,8 +403,10 @@ def hata_isle(saglayici_id: int) -> None:
             sayac = int(satir[0])
             if sayac < HATA_ESIGI or satir[1] == "disabled":
                 return
+            # `disabled` tek saglayicida sistemi tamamen durduruyordu; agirlik
+            # 1'e dusurulup acik birakilir, basarili hit agirligi geri verir.
             imlec.execute(
-                "UPDATE provider SET state = 'disabled', hata_sayac = 0 WHERE id = %s",
+                "UPDATE provider SET hata_sayac = 0, weight = 1 WHERE id = %s",
                 (saglayici_id,),
             )
     except Exception as hata:  # noqa: BLE001
@@ -413,7 +415,7 @@ def hata_isle(saglayici_id: int) -> None:
     finally:
         _kapat(baglanti)
     uyari("provider_down", saglayici_id,
-          f"saglayici {saglayici_id} calismiyor · {HATA_ESIGI} ardisik hata")
+          f"saglayici {saglayici_id} zayifladi · {HATA_ESIGI} ardisik hata")
 
 
 def hata_sifirla(saglayici_id: int) -> None:
@@ -430,7 +432,8 @@ def hata_sifirla(saglayici_id: int) -> None:
     try:
         with baglanti.cursor() as imlec:
             imlec.execute(
-                "UPDATE provider SET hata_sayac = 0 WHERE id = %s AND hata_sayac > 0",
+                "UPDATE provider SET hata_sayac = 0, weight = IF(weight < 100, 100, weight)"
+                " WHERE id = %s AND hata_sayac > 0",
                 (saglayici_id,),
             )
     except Exception as hata:  # noqa: BLE001

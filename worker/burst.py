@@ -26,8 +26,9 @@ from urllib.parse import quote
 
 from curl_cffi import requests
 
-from worker import cookie, fingerprint, havuz, saglik, saglik_db, serp
+from worker import cookie, fingerprint, havuz, saglik, saglik_db, serp, tarayici
 from worker.burst_hit import sayaclar, tek_hit
+from worker.serp_ortak import anahtar
 
 AZAMI_HIT = 60  # sözleşme §9: basamak boyu en fazla 60
 HIT_ARASI_MIN = 0.4  # saniye; art arda istekte insan ritmi
@@ -86,6 +87,22 @@ def burst_yap(
             sonuc["result"] = "serp_hata"
             sonuc["hata"] = cozum.get("mesaj", "")
             return sonuc
+        if cozum["result"] == "not_found" or not cozum["position"]:
+            # API listesi canli SERP'ten sapabiliyor (ayni kelimede bos liste
+            # dondugu goruldu). Hedefi yok saymadan once tarayiciyla dogrulanir;
+            # boylece tek bir API sapmasi kelimeyi durdurmaz.
+            dogrula = tarayici.serp_oku(sorgu, domain=hedef_domain, azami=3)
+            konum = next(
+                (k["position"] for k in dogrula.get("organik") or []
+                 if anahtar(str(k.get("link") or "")) == anahtar(hedef_domain)),
+                None,
+            )
+            if konum:
+                cozum = {**dogrula, "position": konum}
+            elif dogrula["result"] in ("captcha", "error"):
+                sonuc["result"] = "serp_hata"
+                sonuc["hata"] = dogrula.get("mesaj", "")
+                return sonuc
         if cozum["result"] == "not_found" or not cozum["position"]:
             sonuc["result"] = "hedef_yok"
             # Hic hit atilmadi: kayip sayisi adet degil, hedef_yok olarak yazilir.

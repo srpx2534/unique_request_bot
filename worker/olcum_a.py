@@ -153,9 +153,9 @@ def _serp_oku(kelime: str, domain: str, mobil: bool) -> dict:
             cevap["kaynak"] = "tarayici"
             cevap.setdefault("position", None)
             if cevap["result"] == "ok":
-                aranan = kok(domain)
+                aranan = anahtar(domain)
                 for kayit in cevap["organik"]:
-                    if kok(str(kayit.get("link") or "")) == aranan:
+                    if anahtar(str(kayit.get("link") or "")) == aranan:
                         cevap["position"] = kayit["position"]
                         break
                 else:

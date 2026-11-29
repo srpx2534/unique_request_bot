@@ -14,12 +14,37 @@ import { siteSil } from "./silme.js";
 
 const yonlendirici = Router();
 
+/**
+ * Girdiyi çıplak alan adına indirger.
+ *
+ * Panelden `https://sites.google.com/view/x` gibi tam adres yapıştırılabiliyor;
+ * şema, `www`, yol ve sorgu atılır, yalnız host kalır.
+ */
+function host(ham: string): string {
+  let s = ham.trim().toLowerCase();
+  s = s.replace(/^[a-z][a-z0-9+.-]*:\/\//, "");
+  s = s.replace(/^www\./, "");
+  const kes = s.search(/[?#]/);
+  if (kes >= 0) s = s.slice(0, kes);
+  const egik = s.indexOf("/");
+  if (egik < 0) return s;
+  const ad = s.slice(0, egik);
+  const yol = s.slice(egik).replace(/\/+$/, "");
+  // Yol yalniz Google Sites'ta anlamli: her sayfa ayri sonuctur.
+  return ad.endsWith(".google.com") ? ad + yol : ad;
+}
+
 const alanAdi = z
   .string()
   .trim()
-  .min(3)
-  .max(191)
-  .regex(/^[a-z0-9.-]+\.[a-z]{2,}$/i, "geçerli bir alan adı yaz");
+  .transform(host)
+  .pipe(
+    z
+      .string()
+      .min(3)
+      .max(191)
+      .regex(/^[a-z0-9.-]+\.[a-z]{2,}(\/[a-z0-9._~:@%+-]+)*$/i, "geçerli bir alan adı yaz"),
+  );
 
 const eklemeSemasi = z.object({
   domain: alanAdi,
