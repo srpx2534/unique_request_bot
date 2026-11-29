@@ -411,6 +411,8 @@ def _temizle(adresler: list[str], cozucu=None) -> list[dict]:
             "position": len(kayitlar) + 1,
             "baslik": baslik,
             "link": adres if "://" in adres else f"https://{adres}",
+            # Tiklama bu sarmala gider: Google CTR'yi bu adreste sayar.
+            "sarmal": ham if "/goto?" in ham else "",
         })
     return kayitlar
 
@@ -815,7 +817,10 @@ def _tara(baglam, sorgu: str, domain: str | None, azami: int, sonuc: dict,
         # Ulusal olcumde uule gonderilmez (66): IP cografyasi yeterli sinyal,
         # uule listeyi baska kumeye dusuruyordu. gl/hl dil ve ulke sinyalidir.
         # `start=0` bile kohortu degistiriyor: 1. sayfada hic yazilmaz.
-        adres = f"{ARAMA_URL}?q={quote(sorgu)}&hl=tr&gl=tr"
+        # Adres cubugu isaretleri: gercek Chrome aramayi boyle kuruyor.
+        # `oq` yazilan sorgu, `sourceid`/`source=chrome.ob` cubuk kaynagi.
+        adres = (f"{ARAMA_URL}?q={quote(sorgu)}&oq={quote(sorgu)}"
+                 f"&hl=tr&gl=tr&ie=UTF-8&sourceid=chrome&source=chrome.ob")
         if sira:
             adres += f"&start={basla}"
         if uule:
