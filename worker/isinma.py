@@ -108,6 +108,7 @@ def tarayicida(
     sayfa,
     rastgele: random.Random | None = None,
     aralik: tuple[int, int] | None = None,
+    adet: int | None = None,
 ) -> dict:
     """Acik tarayici sayfasinda isinma yapar.
 
@@ -115,6 +116,7 @@ def tarayicida(
         sayfa: Acik Playwright sayfasi.
         rastgele: Test icin tohumlanmis uretici.
         aralik: Bekleme araligi; verilmezse ayardan okunur.
+        adet: Acilacak sayfa sayisi; verilmezse ayardan okunur.
 
     Returns:
         result (ok, atlandi, error), sayfa, bekleme_ms ve mesaj alanlari.
@@ -125,7 +127,10 @@ def tarayicida(
     aralik = aralik or bekleme()
     acilan = 0
     toplam = 0
-    for adres in sayfa_sec(r):
+    secilecek = sayfa_sec(r)
+    if adet:
+        secilecek = secilecek[:max(1, adet)]
+    for adres in secilecek:
         try:
             sayfa.goto(adres, wait_until="domcontentloaded", timeout=ZAMAN_ASIMI_MS)
         except Exception:  # noqa: BLE001

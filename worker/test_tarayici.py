@@ -86,6 +86,8 @@ def isinma_kur(monkeypatch):
     """Isinmayi tek sayfaya ve kisa beklemeye sabitler."""
 
     def kur(acik=True, patlat=()):
+        # Guven dosyasi gercek olabilir; isinma testleri ondan etkilenmesin.
+        monkeypatch.setattr(tarayici.guven, "taze_mi", lambda: False)
         monkeypatch.setattr(tarayici.isinma, "acik", lambda: acik)
         monkeypatch.setattr(tarayici.isinma, "bekleme", lambda: (1_000, 1_000))
         monkeypatch.setattr(
@@ -300,3 +302,17 @@ def test_temizle_cozemezse_cite_kalir():
     adresler = [{"cite": "https://hedef.com.tr", "baslik": "a", "href": "https://www.google.com/goto?url=X"}]
     kayitlar = tarayici._temizle(adresler, lambda h: "")
     assert kayitlar[0]["link"] == "https://hedef.com.tr"
+
+
+def test_guven_cerezi_varsa_isinma_atlanir(isinma_kur, monkeypatch):
+    """Kabul gormus cerez seti varsa isinma atlanir, proxy trafigi bosa gitmez."""
+    isinma_kur()
+    monkeypatch.setattr(tarayici.guven, "taze_mi", lambda: True)
+    olaylar: list = []
+    sonuc = tarayici._tara(SahteBaglam(olaylar), "kelime", None, 1, _bos())
+
+    assert sonuc["isinma"] == "atlandi"
+    # Isinma sayfasi yok: yalniz arama gezinmeleri kalmali.
+    goto_adresleri = [adres for tur, adres in olaylar if tur == "goto"]
+    assert goto_adresleri
+    assert all("google" in adres for adres in goto_adresleri)
