@@ -82,7 +82,7 @@ ZAMAN_ASIMI_MS = 45_000
 BEKLEME_MS = 2_500
 DUVAR_BEKLEME_MS = 3_000  # duvar sonrasi kisa bekleme; asil cozum yeni IP
 DUVAR_DENEME = 1  # ayni IP'de israr etmek yavas: duvar gelince IP degisir
-IP_DENEME = 5  # duvar IP basina olasiliksal (~1/3 gecer): hizli IP degistirilir
+IP_DENEME = 4  # duvar IP basina olasiliksal (~1/3 gecer): hizli IP degistirilir
 COZUM_SINIRI = 0  # sayfa basina en fazla kac /goto adresi cozulur  # duvarda en fazla kac kez beklenip yeniden denenir  # sonuc listesi JS ile kurulur, kisa bekleme yetmez
 # Onay duvarini atlar; cerezler oturum boyunca korunur.
 # Onay cerezleri (2024 SOCS/CONSENT) artik duvari acmiyor; taze profilde hic
@@ -488,6 +488,14 @@ def _tara(baglam, sorgu: str, domain: str | None, azami: int, sonuc: dict,
     except Exception:  # noqa: BLE001
         pass
     sayfa = baglam.new_page()
+    # Onbellek kapatilir: ayni URL'nin duvar yaniti onbellekten donunce yeni
+    # IP'de bile istek Google'a hic cikmiyordu.
+    try:
+        cdp = baglam.new_cdp_session(sayfa)
+        cdp.send("Network.enable")
+        cdp.send("Network.setCacheDisabled", {"cacheDisabled": True})
+    except Exception:  # noqa: BLE001
+        pass
     http_hatasi = False
     for sira in range(azami):
         basla = sira * SAYFA_BASI
@@ -587,6 +595,27 @@ def _tara(baglam, sorgu: str, domain: str | None, azami: int, sonuc: dict,
     _iz(f"tarama bitti: {sonuc['result']} {len(sonuc['organik'])}")
     return sonuc
 
+def _ip_al(proxy_adres: str | None) -> str:
+    """Proxy'nin cikis IP'sini verir; alinamazsa bos metin.
+
+    Args:
+        proxy_adres: http://kullanici:sifre@host:port
+
+    Returns:
+        Cikis IP'si ya da bos metin.
+    """
+    if not proxy_adres:
+        return ""
+    try:
+        import curl_cffi
+
+        return curl_cffi.requests.get(
+            "https://ipinfo.io/ip", proxy=proxy_adres, impersonate="chrome", timeout=15
+        ).text.strip()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def serp_oku(
     sorgu: str, domain: str | None = None, mobil: bool = False, azami: int = AZAMI_SAYFA,
     sehir: str | None = None,
@@ -622,10 +651,22 @@ def serp_oku(
 
     try:
         with sync_playwright() as p:
+            kullanilan: set[str] = set()
             for deneme in range(1, IP_DENEME + 1):
                 # Her deneme yeni IP: ne zehirlenme ne duvar IP'ye yapisik kalir.
                 secim = None if proxy_yok else havuz.sec_mod(sehir, mobil_acik=False)
                 proxy_ayar = _proxy_sozlugu(secim[1] if secim else None)
+                # Ayni cikis IP'si tekrar gelirse yeni IP istenir: duvar IP'ye
+                # yapisik kaliyor, ayni IP'de tekrar denemek bosa gidiyor.
+                ip = ""
+                for _ in range(3):
+                    ip = _ip_al(secim[1] if secim else None)
+                    if not ip or ip not in kullanilan:
+                        break
+                    secim = None if proxy_yok else havuz.sec_mod(sehir, mobil_acik=False)
+                    proxy_ayar = _proxy_sozlugu(secim[1] if secim else None)
+                if ip:
+                    kullanilan.add(ip)
                 sonuc = {"result": "error", "organik": [], "url": "", "mesaj": ""}
 
                 # 1) gizli dene; sonuc geldiyse zehir denetimine gec.

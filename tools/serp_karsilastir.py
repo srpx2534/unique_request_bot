@@ -52,7 +52,7 @@ def main() -> int:
     ayar.add_argument("--temiz", action="store_true", help="gizli pencere gibi temiz profil")
     ayar.add_argument("--sadece-yerel", action="store_true", help="proxy'ye girmeden yerel listeyi yaz")
     ayar.add_argument("--dok", action="store_true", help="proxy listesini de yaz")
-    ayar.add_argument("--deneme", type=int, default=3, help="en fazla kac kez aranir")
+    ayar.add_argument("--deneme", type=int, default=2, help="en fazla kac kez aranir")
     secim = ayar.parse_args()
 
     if secim.temiz:
