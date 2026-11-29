@@ -52,6 +52,8 @@ def main() -> int:
     ayar.add_argument("--temiz", action="store_true", help="gizli pencere gibi temiz profil")
     ayar.add_argument("--sadece-yerel", action="store_true", help="proxy'ye girmeden yerel listeyi yaz")
     ayar.add_argument("--dok", action="store_true", help="proxy listesini de yaz")
+    ayar.add_argument("--deneme", type=int, default=3, help="en fazla kac kez aranir")
+    ayar.add_argument("--deneme", type=int, default=3, help="en fazla kac kez aranir")
     secim = ayar.parse_args()
 
     if secim.temiz:
@@ -95,29 +97,38 @@ def main() -> int:
                 print(f"  {etiket}  {ad}" + (f" · sira {yer}" if yer else ""))
             print(f"bulunabilirlik: {var}/{len(hedef)}")
         return 0
-    uzak = tarayici.serp_oku(secim.kelime, azami=secim.sayfa, sehir=secim.sehir,
-                             isinma_aralik=(3_000, 5_000))
-    print(f"proxy: {uzak['result']} · {len(uzak['organik'])} sonuc")
-    if uzak["result"] not in ("ok", "not_found"):
-        print(f"proxy dustu: {uzak['mesaj'][:160]}")
-        return 1
-
-    if secim.dok:
+    en_iyi: tuple[int, dict, dict] | None = None
+    for deneme in range(1, secim.deneme + 1):
+        en_iyi: tuple[int, dict, dict] | None = None
+    for deneme in range(1, secim.deneme + 1):
+        uzak = tarayici.serp_oku(secim.kelime, azami=secim.sayfa, sehir=secim.sehir,
+                                 isinma_aralik=(3_000, 5_000))
+        print(f"deneme {deneme}: {uzak['result']} · {len(uzak['organik'])} sonuc")
+        if uzak["result"] not in ("ok", "not_found"):
+            print(f"  dustu: {uzak['mesaj'][:120]}")
+            continue
+        yerler: dict[str, int] = {}
         for kayit in uzak["organik"]:
-            print(f"  {kayit['position']}. {kayit.get('link')}")
-
-    yerler: dict[str, int] = {}
-    for kayit in uzak["organik"]:
-        k = kok(str(kayit.get("link") or ""))
-        if k and k not in yerler:
-            yerler[k] = kayit["position"]
+            k = kok(str(kayit.get("link") or ""))
+            if k and k not in yerler:
+                yerler[k] = kayit["position"]
+        if secim.dok:
+            for kayit in uzak["organik"]:
+                print(f"  {kayit['position']}. {kayit.get('link')}")
+        bulunan = sum(1 for ad in yerel_kume if ad in yerler)
+        print(f"  eslesme: {bulunan}/{len(yerel_kume)}")
+        if en_iyi is None or bulunan > en_iyi[0]:
+            en_iyi = (bulunan, uzak, yerler)
+        if bulunan >= 7:
+            break
+    if en_iyi is None:
+        print("hicbir deneme gecmedi")
+        return 1
+    bulunan, uzak, yerler = en_iyi
 
     print("--- yerel liste (referans) ---")
-    bulunan = 0
     for ad in yerel_kume:
         yer = yerler.get(ad)
-        if yer:
-            bulunan += 1
         print(f"  {'VAR' if yer else 'YOK'}  {ad}" + (f" · sira {yer}" if yer else ""))
 
     oran = bulunan / len(yerel_kume) if yerel_kume else 0.0

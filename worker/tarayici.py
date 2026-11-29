@@ -494,10 +494,21 @@ def _tara(baglam, sorgu: str, domain: str | None, azami: int, sonuc: dict,
         # Ulusal olcumde uule gonderilmez (66): IP cografyasi yeterli sinyal,
         # uule listeyi baska kumeye dusuruyordu. gl/hl dil ve ulke sinyalidir.
         adres = f"{ARAMA_URL}?q={quote(sorgu)}&start={basla}&hl=tr&gl=tr"
-        _iz(f"sayfa {sira + 1}: git")
-        yanit = _git(sayfa, adres)
+        if sira == 0:
+            # Ilk sayfa kutuya yazilarak acilir: adresteki `hl/gl/start`
+            # baska bir SERP varyanti getiriyordu, kutu Google'in kendi
+            # `sca_esv` cipasini uretiyor.
+            _iz("sayfa 1: kutuya yaziliyor")
+            yanit = _ara(sayfa, sorgu)
+        else:
+            # Sonraki sayfalar "Sonraki" baglantisiyla gecilir.
+            _iz(f"sayfa {sira + 1}: sonraki baglantisi")
+            yanit = None
+            if not _sonraki(sayfa):
+                _iz(f"sayfa {sira + 1}: baglanti yok, adresle")
+                yanit = _git(sayfa, adres)
         sonuc["url"] = sayfa.url
-        _iz(f"sayfa {sira + 1}: yanit {getattr(yanit, 'status', '?')} {sayfa.url[:70]}")
+        _iz(f"sayfa {sira + 1}: yanit {getattr(yanit, 'status', '?')} {sayfa.url[:120]}")
         # Duvar kontrolu durum kodundan once gelir; duvar 429/503 ile geliyor.
         deneme = 0
         while "/sorry/" in sayfa.url and deneme < DUVAR_DENEME:
