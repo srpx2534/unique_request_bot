@@ -87,6 +87,8 @@ def isinma_kur(monkeypatch):
 
     def kur(acik=True, patlat=()):
         # Guven dosyasi gercek olabilir; isinma testleri ondan etkilenmesin.
+        # Isinma varsayilan kapali oldugu icin testlerde acilir.
+        monkeypatch.setattr(tarayici, "ISINMA", "1")
         monkeypatch.setattr(tarayici.guven, "taze_mi", lambda: False)
         monkeypatch.setattr(tarayici.isinma, "acik", lambda: acik)
         monkeypatch.setattr(tarayici.isinma, "bekleme", lambda: (1_000, 1_000))

@@ -36,12 +36,13 @@ def _hazirla(monkeypatch, sayac: int, durum: str = "active"):
     return kayit
 
 
-def test_hata_isle_esikte_kapatir(monkeypatch) -> None:
+def test_hata_isle_esikte_zayiflatir(monkeypatch) -> None:
+    """Esikte saglayici kapatilmaz; agirligi 1'e dusurulup acik birakilir."""
     kayit = _hazirla(monkeypatch, saglik_db.HATA_ESIGI)
 
     saglik_db.hata_isle(7)
 
-    assert any("disabled" in s for s in kayit["sql"])
+    assert any("weight = 1" in s for s in kayit["sql"])
     assert kayit["uyari"] and kayit["uyari"][0][0] == "provider_down"
 
 

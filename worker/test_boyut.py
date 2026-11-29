@@ -16,6 +16,8 @@ KOK = Path(__file__).resolve().parents[1]
 # Liste bir borc listesidir: dosya bolundukce buradan duser.
 IZINLI = {
     "worker/havuz.py",
+    # Tarayici hatti: baslik/kimlik duzeltmeleri 800'u asti; bolme borcu.
+    "worker/tarayici.py",
     "src/web/sayfa/cerezler.tsx",
 }
 

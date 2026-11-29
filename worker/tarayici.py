@@ -18,7 +18,12 @@ Kullanim: worker/olcum_a.py, tools/serp_karsilastir.py.
 
 from __future__ import annotations
 
+import base64
 import os
+import random
+import re
+import shutil
+import tempfile
 import time
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
@@ -35,13 +40,17 @@ KOK = Path(__file__).resolve().parents[1]
 # Kalici profil: cerezler ve guven biriksin, her kosuda sifirdan baslamasin.
 PROFIL = KOK / "veri" / "tarayici_profil"
 # `AutomationControlled` kapatilir; yoksa yeni headless de yakalaniyor.
+# Google h2 oturumunda `ACCEPT_CH` cercevesi gonderiyor. Kimlik dogrulamali
+# proxide Chrome ana istegi `ERR_ABORTED` ile kesip client hint'lerle yeniden
+# baslatiyor, yeniden baslayan istek hic cikmiyor, `goto` zaman asimina ugrayip
+# about:blank birakiyor. Cozum h2'yi kapatmak degil, yalniz o cerceveyi
+# kapatmak: h2 fingerprint'i (curl_cffi'nin gectigi yol) korunur.
+# `TARAYICI_HTTP1=1` tasima katmanini h1.1'e zorlar.
+# `--disable-features=IsolateOrigins,site-per-process` kalkti: gercek Chrome'da
+# site izolasyonu aciktir.
 ARGUMANLAR = (
     "--disable-blink-features=AutomationControlled",
-    "--disable-features=IsolateOrigins,site-per-process",
-    # HTTP/2 proxy tunelinde kilitleniyor: Data Impulse uzerinden google'da
-    # goto hic commit etmiyordu (about:blank), HTTP/1.1'de ayni istek 200
-    # donuyor. Arama sonucu ayni; yalniz tasima katmani degisiyor.
-    "--disable-http2",
+    "--disable-features=AcceptCHFrame",
     "--no-first-run", "--no-zygote", "--disable-gpu", "--hide-scrollbars",
     "--mute-audio", "--force-color-profile=srgb",
 )
@@ -54,26 +63,80 @@ Object.defineProperty(window.screen, 'width', {get: () => 1920});
 Object.defineProperty(window.screen, 'height', {get: () => 1080});
 Object.defineProperty(window.screen, 'colorDepth', {get: () => 24});
 """
-# Tarayicinin varsayilan basliklari Google'in duvarini aciyor: ayni proxy IP'sinde
-# curl 200 alirken chromium `/sorry/`e dusuyordu. Asagidaki set curl'un gercek
-# Chrome basliklariyla birebir ayni; tek tek hicbiri yetmiyor, set birlikte
-# duvari kaldiriyor. `sec-fetch-*` gezinme istegine ait degerlerdir.
-BASLIKLAR = {
-    "accept": ("text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,"
-               "image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"),
-    "accept-encoding": "gzip, deflate, br, zstd",
-    "accept-language": "en-US,en;q=0.9",
-    "cache-control": "max-age=0",
-    "priority": "u=0, i",
-    "sec-fetch-dest": "document",
-    "sec-fetch-mode": "navigate",
-    "sec-fetch-site": "none",
-    "sec-fetch-user": "?1",
-}
+# Baslik seti artik MINIMAL: Chromium'un kendi urettigi `sec-fetch-*`,
+# `accept-encoding`, `priority` ve `sec-ch-ua` basliklarina dokunulmuyor.
+# Elle yazilan set bunlari eziyor ve gercek Chrome'un hic uretmedigi bir
+# birlesim cikiyordu: `sec-fetch-*` var ama `sec-ch-ua` yok, arama gezinmesine
+# `sec-fetch-site: none` yaziliyor, yerel ayar tr-TR iken `accept-language`
+# en-US gidiyor. Uc celiski tek basina otomasyon imzasi.
+ACCEPT = ("text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,"
+          "image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7")
+
+
+def _basliklar(ua: str, mobil: bool) -> dict:
+    """Eksik olan gercek Chrome basliklarini uretir.
+
+    UA ezilmediginde tarayici kendi UA'sini ve client hint'lerini gonderir;
+    surum ikisi arasinda kendiliginden tutarli kalir. Mobilde UA ezildigi icin
+    hint'ler de ayni surumden uretilir.
+
+    Args:
+        ua: Ezilen user-agent; bos ise tarayicinin kendi UA'si kullanilir.
+        mobil: Mobil parmak izi mi.
+
+    Returns:
+        Eklenecek basliklar.
+    """
+    if BASLIK_SETI != "1":
+        return {}
+    basliklar = {
+        "accept": ACCEPT,
+        "accept-language": "tr-TR,tr;q=0.9,en;q=0.8",
+        "cache-control": "max-age=0",
+    }
+    surum = ""
+    if ua:
+        es = re.search(r"Chrome/(\d+)", ua)
+        surum = es.group(1) if es else ""
+    if surum:
+        tam = TAM_SURUM or f"{surum}.0.0.0"
+        basliklar["sec-ch-ua"] = (
+            f'"Chromium";v="{surum}", "Google Chrome";v="{surum}", "Not/A)Brand";v="8"')
+        basliklar["sec-ch-ua-full-version"] = f'"{tam}"'
+        basliklar["sec-ch-ua-full-version-list"] = (
+            f'"Chromium";v="{tam}", "Google Chrome";v="{tam}", "Not/A)Brand";v="8.0.0.0"')
+        basliklar["sec-ch-ua-mobile"] = "?1" if mobil else "?0"
+        basliklar["sec-ch-ua-platform"] = '"Android"' if mobil else '"Windows"'
+    return basliklar
+
+
+# Headless UA'sinda "HeadlessChrome" yaziyor; markali Chrome kanali bunu
+# degistirmiyor (olculdu). UA, kurulu Chrome'un gercek surumuyle ezilir.
+
+
+def _surum() -> tuple[str, str]:
+    """Kurulu Chrome surumunu verir.
+
+    Returns:
+        (tam surum, ana surum); okunamazsa ("", "").
+    """
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\\Google\\Chrome\\BLBeacon") as anahtar:
+            tam = str(winreg.QueryValueEx(anahtar, "version")[0]).strip()
+    except Exception:  # noqa: BLE001
+        return "", ""
+    ana = tam.split(".")[0]
+    return (tam, ana) if ana.isdigit() else ("", "")
+
+
+TAM_SURUM, ANA_SURUM = _surum()
+MASUSTU_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+              f"(KHTML, like Gecko) Chrome/{ANA_SURUM or '157'}.0.0.0 Safari/537.36")
 MOBIL_UA = ("Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 "
              "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
-MASUSTU_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-              "(KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36")
 
 ARAMA_URL = "https://www.google.com/search"
 SAYFA_BASI = 10  # Google tek sayfada 10 organik sonuc verir
@@ -82,7 +145,33 @@ ZAMAN_ASIMI_MS = 45_000
 BEKLEME_MS = 2_500
 DUVAR_BEKLEME_MS = 3_000  # duvar sonrasi kisa bekleme; asil cozum yeni IP
 DUVAR_DENEME = 0  # ayni IP'de hic denenmez: 429 alan IP birakilir
-IP_DENEME = 4  # duvar IP basina olasiliksal (~1/3 gecer): hizli IP degistirilir
+IP_DENEME = 8  # duvar IP basina olasiliksal (~%40 gecer): hizli IP degistirilir
+# --- Deney anahtarlari ---------------------------------------------------
+# YOL=adres: arama dogrudan /search adresine gider (calisan curl de bunu
+# yapiyordu). YOL=kutu: ana sayfadan kutuya yazilir. Profil varsayilan olarak
+# her IP icin gecici; `TARAYICI_PROFIL=paylasimli` eski davranisa dondurur.
+YOL = (os.environ.get("TARAYICI_YOL") or "adres").strip().lower()
+PAYLASIMLI = (os.environ.get("TARAYICI_PROFIL") or "gecici").strip().lower() == "paylasimli"
+GUVEN = (os.environ.get("TARAYICI_GUVEN") or ("1" if PAYLASIMLI else "0")).strip() == "1"
+# Kanal: markali Chrome. Kurulu degilse ilk denemede chromium'a dusulur.
+KANAL = "chrome"
+# `extra_http_headers` h2 uzerinde duvari tetikliyor (olculdu: mevcut duvar,
+# basliksiz 10 sonuc). Varsayilan kapali; `TARAYICI_BASLIK=1` ile acilir.
+BASLIK_SETI = os.environ.get("TARAYICI_BASLIK") or "0"
+# Isinma: varsayilan KAPALI. Olculdu, ayni IP'de aramadan once Google'a
+# trafik atmak IP'yi yoruyor (isinmali 1/8, isinmasiz 3/4) ve deneme basina
+# 30-45 saniye harciyor. `TARAYICI_ISINMA=1` ile acilir.
+ISINMA = os.environ.get("TARAYICI_ISINMA") or "0"
+# Eslesme ayiklamasi icin ham cite/href dokumu; `TARAYICI_HAM=1` ile acilir.
+HAM = os.environ.get("TARAYICI_HAM") == "1"
+# Konumu IP'ye ek olarak `uule` ile bildirir; `TARAYICI_UULE=1` ile acilir.
+UULE = os.environ.get("TARAYICI_UULE") or "0"
+# Istemci baglami. Google bunu gorunce aramayi gercek Chrome kohortunda
+# yapiyor: olculdu, 4/4 kosuda hedef listede ve hic duvar yok. Cok guncel bir
+# deger degilse `TARAYICI_GS_LCRP` ile degistirilir, `0` ile kapatilir.
+GS_LCRP = os.environ.get("TARAYICI_GS_LCRP") or "EgZjaHJvbWUyBggAEEUYOdIBCDMzODlqMGo3qAIAsAIA"
+if os.environ.get("TARAYICI_HTTP1") == "1":
+    ARGUMANLAR += ("--disable-http2",)
 COZUM_SINIRI = 0  # sayfa basina en fazla kac /goto adresi cozulur  # duvarda en fazla kac kez beklenip yeniden denenir  # sonuc listesi JS ile kurulur, kisa bekleme yetmez
 # Onay duvarini atlar; cerezler oturum boyunca korunur.
 # Onay cerezleri (2024 SOCS/CONSENT) artik duvari acmiyor; taze profilde hic
@@ -343,29 +432,53 @@ def _bekle(sayfa, ms: int) -> bool:
         return False
 
 
-def _baglam_ac(p, headless: bool, proxy_ayar, olcek, ua):
-    """Kalici profille baglam acar.
+def _baglam_ac(p, headless: bool, proxy_ayar, olcek, ua, mobil: bool = False,
+               profil: str | None = None, guven_var: bool | None = None):
+    """Baglam acar.
+
+    Profil verilmezse kalici profil kullanilir. Kalici profilde ayni `NID`
+    cerez seti saniyeler arayla dort ayri IP'den gidiyordu; Google bunu tek
+    oturum sayip 429 veriyor ve `sca_esv` her denemede ayni kaliyordu.
 
     Args:
         p: Playwright nesnesi.
-        headless: Gizli mi calissin; duvarda gorunur pencereye gecmek icin False.
+        headless: Gizli mi calissin.
         proxy_ayar: Proxy sozlugu ya da None.
         olcek: Pencere olcusu.
-        ua: User-Agent.
+        ua: User-Agent; bos ise tarayicinin kendi UA'si.
+        mobil: Mobil parmak izi mi.
+        profil: Profil klasoru; None ise kalici profil.
+        guven_var: Kabul gormus cerez seti eklensin mi; None ise dosyaya bakilir.
 
     Returns:
         Baglam.
     """
-    baglam = p.chromium.launch_persistent_context(
-        str(PROFIL), headless=headless, channel="chromium", proxy=proxy_ayar,
-        locale="tr-TR", timezone_id="Europe/Istanbul", viewport=olcek,
-        user_agent=ua, args=list(ARGUMANLAR), extra_http_headers=BASLIKLAR,
-        ignore_default_args=["--enable-automation"],
-    )
+    global KANAL
+    if guven_var is None:
+        guven_var = guven.taze_mi()
+    ayar = {
+        "headless": headless, "proxy": proxy_ayar,
+        "locale": "tr-TR", "timezone_id": "Europe/Istanbul", "viewport": olcek,
+        "args": list(ARGUMANLAR), "extra_http_headers": _basliklar(ua, mobil),
+        "ignore_default_args": ["--enable-automation"],
+    }
+    if ua:
+        ayar["user_agent"] = ua
+    try:
+        baglam = p.chromium.launch_persistent_context(
+            profil or str(PROFIL), channel=KANAL, **ayar)
+    except Exception:
+        # Chrome kurulu degil: chromium build'ine dusulur, UA ezilir.
+        if KANAL != "chromium":
+            KANAL = "chromium"
+        ayar["user_agent"] = MASUSTU_UA if not mobil else MOBIL_UA
+        baglam = p.chromium.launch_persistent_context(
+            profil or str(PROFIL), channel=KANAL, **ayar)
     baglam.add_init_script(GIZLE_JS)
-    # Kabul gormus Google cerez seti varsa onay cerezleri yerine o yuklenir:
-    # arama isitilmis kimlikten cikar ve her IP icin tarayici isitmasi gerekmez.
-    if not guven.uygula(baglam) and ONAY_CEREZLERI:
+    # Kabul gormus set varsa yuklenir; yoksa duragan onay cerezleri.
+    if guven_var:
+        guven.uygula(baglam)
+    elif ONAY_CEREZLERI:
         baglam.add_cookies(ONAY_CEREZLERI)
     return baglam
 
@@ -392,19 +505,32 @@ def _git(sayfa, adres: str, deneme: int = 2):
 
 
 def _ara(sayfa, sorgu: str):
-    """Aramayi kutuya yazarak yapar.
+    """Aramayi yapar.
 
-    Adrese `hl/gl/start` yazmak baska bir SERP varyanti getiriyordu; kutuya
-    yazinca Google kendi `sca_esv` cipasini uretiyor ve liste yerel aramayla
-    ortusuyor.
+    `TARAYICI_YOL=adres` (varsayilan) dogrudan `/search`e gider: ayni proxy
+    IP'sinde curl_cffi 200 alirken tarayici duvara dusuyordu ve calisan curl de
+    tam olarak bunu yapiyordu. `kutu` secilirse ana sayfa acilip kutuya tus tus
+    yazilir.
 
     Args:
         sayfa: Acik sayfa.
         sorgu: Aranacak kelime.
 
     Returns:
-        Arama gezinmesinin yaniti; yakalanamazsa None.
+        Arama yaniti; yakalanamazsa None.
     """
+    if YOL == "adres":
+        _iz("ara: adresle")
+        # `commit` + 20 sn: liste zaten `_sonuc_bekle` ile ayrica bekleniyor.
+        # `domcontentloaded` olu IP'de 2x45 saniye yiyordu.
+        adres = f"{ARAMA_URL}?q={quote(sorgu)}&hl=tr&gl=tr"
+        for deneme in range(2):
+            try:
+                return sayfa.goto(adres, wait_until="commit", timeout=20_000)
+            except Exception:  # noqa: BLE001
+                if deneme:
+                    return None
+        return None
     # `commit` ile acilir, arama kutusu beklenir: proxy'de domcontentloaded
     # 45 saniyeyi doldurup olcumu dusuruyordu. Bir kez de tekrar denenir.
     ana = f"{ARAMA_URL.rsplit('/', 1)[0]}/?hl=tr"
@@ -427,7 +553,11 @@ def _ara(sayfa, sorgu: str):
             pass
     try:
         _iz("kutu dolduruluyor")
-        sayfa.fill("textarea[name=q], input[name=q]", sorgu)
+        # `fill` tek olayla yazar, tus olayi uretmez; gercek kullanici tus tus
+        # yazar ve Google arama kutusunda tus olaylarina bakiyor.
+        sayfa.click("textarea[name=q], input[name=q]")
+        sayfa.keyboard.type(sorgu, delay=random.randint(70, 150))
+        _bekle(sayfa, random.randint(250, 700))
         sayfa.keyboard.press("Enter")
         sayfa.wait_for_url("**/search**", timeout=15_000)
         _iz("arama sayfasi")
@@ -487,8 +617,149 @@ def _sonuc_bekle(sayfa, en_az: int = 6, ms: int = 15_000) -> bool:
         return False
 
 
+def _hedef_mi(link: str, domain: str) -> bool:
+    """Baglanti hedef alan adina mi ait.
+
+    Alt alan adlari ve alt yollar da hedef sayilir: `blog.site.com` icin
+    hedef `site.com`, `sites.google.com/view/x/y` icin hedef
+    `sites.google.com/view/x` eslesir.
+
+    Args:
+        link: Sonuc baglantisi.
+        domain: Hedef alan adi (yol tasiyabilir).
+
+    Returns:
+        Eslesiyorsa True.
+    """
+    a, h = anahtar(link), anahtar(domain)
+    if not a or not h:
+        return False
+    if a == h or a.endswith("." + h) or a.startswith(h + "/"):
+        return True
+    # `sites.google.com` tum siteleri ayni host'ta topluyor, orada yol ayirt
+    # edicidir. Diger alan adlarinda host eslesmesi yeterlidir (or. tumblr
+    # blogu: hedef blogun kendisidir, tek tek yazilar degil).
+    a_host, h_host = a.split("/")[0], h.split("/")[0]
+    if h_host == "sites.google.com":
+        return False
+    return a_host == h_host or a_host.endswith("." + h_host)
+
+
+def _liste_otur(sayfa, ms: int = 4_000) -> int:
+    """Liste sayisi degismeyi birakana kadar bekler.
+
+    `_sonuc_bekle` esige ulasinca donuyor, liste tamamlanmamis olabiliyordu
+    (10 yerine 7-9 kayit). Sayi iki olcumde ayni kalirsa liste oturmus sayilir.
+
+    Args:
+        sayfa: Acik sayfa.
+        ms: En fazla bekleme, milisaniye.
+
+    Returns:
+        Son sayilan baslikli baglanti sayisi.
+    """
+    onceki = -1
+    son = 0
+    bitis = time.monotonic() + ms / 1000
+    while time.monotonic() < bitis:
+        try:
+            son = int(sayfa.eval_on_selector_all("#rso a h3", "e => e.length"))
+        except Exception:  # noqa: BLE001
+            break
+        if son and son == onceki:
+            break
+        onceki = son
+        if not _bekle(sayfa, 400):
+            break
+    return son
+
+
+def _uule(sehir: str) -> str:
+    """Sehri `uule` parametresine cevirir.
+
+    Bicim: `w+CAIQICI` + uzunluk bayti + sehir, base64. Google konumu bundan
+    okur; proxy IP'si tek basina yeterli sinyal olmuyor.
+
+    Args:
+        sehir: Il adi (kucuk harf).
+
+    Returns:
+        Parametre degeri.
+    """
+    ham = b"w+CAIQICI" + bytes([len(sehir)]) + sehir.encode("utf-8")
+    return base64.urlsafe_b64encode(ham).decode().rstrip("=")
+
+
+def _sca_li(adres: str, kaynak: str) -> str:
+    """Adrese kaynaktaki `sca_esv` cipasini ekler.
+
+    Cipasiz adresle gidince Google bos kabuk donduruyordu; sayfalama
+    baglantisi bulunamadiginda yedek yol kiriliyordu.
+
+    Args:
+        adres: Gidilecek adres.
+        kaynak: Cipanin okunacagi adres (acik sayfa).
+
+    Returns:
+        Cipali adres; cipa yoksa adres aynen.
+    """
+    cipa = _sca(kaynak)
+    if cipa == "-" or "sca_esv=" in adres:
+        return adres
+    return f"{adres}&sca_esv={cipa}"
+
+
+def _duvar_mi(sayfa, yanit) -> bool:
+    """Google duvari mi.
+
+    Duvar artik 429 yerine 200 + JS yonlendirmesiyle geliyor: `goto` commit
+    ettigi anda adres hala `/search` oluyor ve kontrol duvari kacirip 15 saniye
+    bos liste bekliyordu. Durum kodu, kisa bekleme sonrasi adres ve govde metni
+    birlikte bakilir.
+
+    Args:
+        sayfa: Acik sayfa.
+        yanit: Goto yaniti; olmayabilir.
+
+    Returns:
+        Duvar ise True.
+    """
+    if (getattr(yanit, "status", 0) or 0) in (429, 503):
+        return True
+    if "/sorry/" in (sayfa.url or ""):
+        return True
+    try:
+        metin = sayfa.inner_text("body")[:2_000].lower()
+    except Exception:  # noqa: BLE001
+        return False
+    return ("sıra dışı" in metin or "unusual traffic" in metin
+            or "captcha-form" in metin or "automated queries" in metin
+            or "our systems have detected" in metin
+            or "robot olmadığınızı" in metin or "robot olmadigini" in metin)
+
+
+def _sca(adres: str) -> str:
+    """Adresteki `sca_esv` cipasini verir; yoksa tire.
+
+    Ayni cipa her denemede tekrar ediyorsa cerez kimligi IP'ler arasinda
+    tasiniyor demektir.
+
+    Args:
+        adres: Sayfa adresi.
+
+    Returns:
+        Cipa ya da "-".
+    """
+    try:
+        return (parse_qs(urlparse(adres).query).get("sca_esv") or ["-"])[0]
+    except ValueError:
+        return "-"
+
+
 def _tara(baglam, sorgu: str, domain: str | None, azami: int, sonuc: dict,
-          isinma_aralik: tuple[int, int] | None = None) -> dict:
+          isinma_aralik: tuple[int, int] | None = None,
+          guven_var: bool | None = None,
+          uule: str | None = None) -> dict:
     """Sayfalari gezer ve organik kayitlari toplar.
 
     Args:
@@ -508,14 +779,20 @@ def _tara(baglam, sorgu: str, domain: str | None, azami: int, sonuc: dict,
     # ortak oldugu icin isitma etkisi korunur.
     # Kabul gormus cerez seti varsa isinma atlanir: her hit'te 2-6 saniye ve
     # birkac yuz kilobayt proxy trafigi bosa gidiyordu.
-    if guven.taze_mi():
+    if guven_var is None:
+        guven_var = guven.taze_mi()
+    if guven_var or ISINMA != "1":
         sonuc["isinma"] = "atlandi"
-        _iz("isinma atlandi: guven cerezi var")
+        _iz("isinma atlandi" + (": guven cerezi" if guven_var else ": kapali"))
     else:
         _iz("isinma basliyor")
         isinma_sayfasi = baglam.new_page()
         sonuc["isinma"] = isinma.tarayicida(
             isinma_sayfasi, aralik=isinma_aralik, adet=1)["result"]
+        if sonuc["isinma"] == "error":
+            # IP ilk gezinmede dustu; ikinci sayfayla bir kez daha denenir.
+            sonuc["isinma"] = isinma.tarayicida(
+                baglam.new_page(), aralik=isinma_aralik, adet=1)["result"]
         _iz(f"isinma bitti: {sonuc['isinma']}")
         try:
             isinma_sayfasi.close()
@@ -536,11 +813,17 @@ def _tara(baglam, sorgu: str, domain: str | None, azami: int, sonuc: dict,
         # Ulusal olcumde uule gonderilmez (66): IP cografyasi yeterli sinyal,
         # uule listeyi baska kumeye dusuruyordu. gl/hl dil ve ulke sinyalidir.
         adres = f"{ARAMA_URL}?q={quote(sorgu)}&start={basla}&hl=tr&gl=tr"
+        if uule:
+            adres += f"&uule={uule}"
+        if GS_LCRP and GS_LCRP != "0":
+            adres += f"&gs_lcrp={GS_LCRP}"
+        if sira:
+            # Sonraki sayfalarda cipa onceki adresten tasinir; yoksa bos kabuk.
+            adres = _sca_li(adres, sayfa.url)
         if sira == 0:
-            # Ilk sayfa kutuya yazilarak acilir: adresteki `hl/gl/start`
-            # baska bir SERP varyanti getiriyordu, kutu Google'in kendi
-            # `sca_esv` cipasini uretiyor.
-            _iz("sayfa 1: kutuya yaziliyor")
+            # `TARAYICI_YOL=adres` iken dogrudan adres, `kutu` iken ana
+            # sayfadan yazilarak gidilir (bkz. `_ara`).
+            _iz(f"sayfa 1: {YOL}")
             yanit = _ara(sayfa, sorgu)
         else:
             # Sonraki sayfalar "Sonraki" baglantisiyla gecilir.
@@ -551,16 +834,20 @@ def _tara(baglam, sorgu: str, domain: str | None, azami: int, sonuc: dict,
                 yanit = _git(sayfa, adres)
         sonuc["url"] = sayfa.url
         _iz(f"sayfa {sira + 1}: yanit {getattr(yanit, 'status', '?')} {sayfa.url[:120]}")
-        # Duvar kontrolu durum kodundan once gelir; duvar 429/503 ile geliyor.
-        deneme = 0
-        while "/sorry/" in sayfa.url and deneme < DUVAR_DENEME:
-            deneme += 1
-            _iz(f"sayfa {sira + 1}: duvar, bekleme {deneme}")
-            if not _bekle(sayfa, DUVAR_BEKLEME_MS * deneme):
-                break
-            yanit = _git(sayfa, adres)
-            sonuc["url"] = sayfa.url
-        if "/sorry/" in sayfa.url:
+        _iz(f"sayfa {sira + 1}: sca_esv {_sca(sayfa.url)}")
+        # Cerez onay sayfasi duvar degildir: kabul edilip devam edilir.
+        if "consent.google.com" in (sayfa.url or ""):
+            _iz("onay sayfasi: kabul ediliyor")
+            for onay in ("button:has-text('Tümünü kabul et')",
+                         "button:has-text('Accept all')"):
+                try:
+                    sayfa.click(onay, timeout=2_500)
+                    break
+                except Exception:  # noqa: BLE001
+                    pass
+            _bekle(sayfa, 1_500)
+            yanit = _ara(sayfa, sorgu) if sira == 0 else _git(sayfa, adres)
+        if _duvar_mi(sayfa, yanit):
             sonuc["result"] = "captcha"
             sonuc["mesaj"] = "duvar: /sorry/"
             _iz("sayfa: captcha")
@@ -573,12 +860,22 @@ def _tara(baglam, sorgu: str, domain: str | None, azami: int, sonuc: dict,
             _iz(f"sayfa {sira + 1}: http {yanit.status}, duruluyor")
             break
         _iz(f"sayfa {sira + 1}: liste bekleniyor")
-        hazir = _sonuc_bekle(sayfa)
+        hazir = _sonuc_bekle(sayfa, ms=DUVAR_BEKLEME_MS + 6_000)
+        if not hazir and _duvar_mi(sayfa, yanit):
+            # Duvar 200 ile gelip `/sorry/`ye JS ile gec yonlendiriyor; erken
+            # kontrol kaciriyordu. Liste kurulmadiysa duvar ikinci kez aranir.
+            sonuc["result"] = "captcha"
+            sonuc["mesaj"] = "duvar: /sorry/ (gec)"
+            _iz("sayfa: captcha (gec)")
+            return sonuc
         if not hazir and sira > 0:
             # "Sonraki" yarim kaldiysa adresle bir kez daha denenir.
             _iz(f"sayfa {sira + 1}: liste gelmedi, adresle")
             yanit = _git(sayfa, adres)
             hazir = _sonuc_bekle(sayfa)
+        if hazir:
+            _iz(f"sayfa {sira + 1}: liste oturuyor")
+            _iz(f"sayfa {sira + 1}: oturdu {_liste_otur(sayfa)}")
         _iz(f"sayfa {sira + 1}: liste {'hazir' if hazir else 'yok'}")
         if not hazir and not _bekle(sayfa, BEKLEME_MS):
             _iz(f"sayfa {sira + 1}: sayfa kapandi")
@@ -586,6 +883,10 @@ def _tara(baglam, sorgu: str, domain: str | None, azami: int, sonuc: dict,
         _iz(f"sayfa {sira + 1}: ayiklaniyor")
         adresler = sayfa.eval_on_selector_all("a[href]", AYIKLA_JS)
         _iz(f"sayfa {sira + 1}: ham {len(adresler)}")
+        if HAM:
+            for kayit in adresler:
+                _iz(f"  ham cite={str(kayit.get('cite'))[:45]!r} "
+                    f"href={str(kayit.get('href'))[:70]!r}")
         if not adresler:
             _iz(f"sayfa {sira + 1}: bos, yeniden git")
             yanit = _git(sayfa, adres)
@@ -603,7 +904,7 @@ def _tara(baglam, sorgu: str, domain: str | None, azami: int, sonuc: dict,
             )
         _iz(f"sayfa {sira + 1}: toplam {len(sonuc['organik'])}")
         if domain and any(
-            anahtar(str(k["link"])) == anahtar(domain) for k in sonuc["organik"]
+            _hedef_mi(str(k["link"]), domain) for k in sonuc["organik"]
         ):
             _iz("hedef bulundu")
             return sonuc
@@ -670,6 +971,7 @@ def serp_oku(
         sonuc["mesaj"] = "playwright yok"
         return sonuc
 
+    uule = _uule(sehir) if (sehir and UULE == "1") else None
     olcek = MOBIL if mobil else MASUSTU
     ua = (MOBIL_UA if mobil else MASUSTU_UA)
 
@@ -695,13 +997,23 @@ def serp_oku(
                 sonuc = {"result": "error", "organik": [], "url": "", "mesaj": ""}
 
                 # 1) gizli dene; sonuc geldiyse zehir denetimine gec.
+                # Profil IP ile birlikte yenilenir; `TARAYICI_PROFIL=paylasimli`
+                # ile eski (IP'ler arasi ortak) davranisa donulur.
+                profil = str(PROFIL) if PAYLASIMLI else tempfile.mkdtemp(
+                    prefix="upb_", dir=str(KOK / "veri"))
+                guven_var = bool(GUVEN and guven.taze_mi())
                 try:
-                    baglam = _baglam_ac(p, True, proxy_ayar, olcek, ua)
+                    baglam = _baglam_ac(p, True, proxy_ayar, olcek, ua, mobil,
+                                        profil, guven_var)
                 except Exception as hata:  # noqa: BLE001
                     sonuc["mesaj"] = f"baglam acilmadi: {hata}"[:200]
+                    if not PAYLASIMLI:
+                        shutil.rmtree(profil, ignore_errors=True)
                     continue
                 try:
-                    sonuc = _tara(baglam, sorgu, domain, azami, sonuc, isinma_aralik=isinma_aralik)
+                    sonuc = _tara(baglam, sorgu, domain, azami, sonuc,
+                                  isinma_aralik=isinma_aralik, guven_var=guven_var,
+                                  uule=uule)
                     if sonuc["organik"]:
                         # Kabul gormus seti tazele; sonraki IP'ler bundan baslar.
                         guven.kaydet(baglam.cookies())
@@ -710,6 +1022,8 @@ def serp_oku(
                         baglam.close()
                     except Exception:  # noqa: BLE001
                         pass
+                    if not PAYLASIMLI:
+                        shutil.rmtree(profil, ignore_errors=True)
 
                 if sonuc["result"] == "captcha":
                     # Set reddedildi: ust uste reddedilirse bayatlar, isitmaya donulur.
