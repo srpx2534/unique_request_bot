@@ -26,7 +26,7 @@ import time
 import pymysql
 
 from worker import ayar_db, havuz, saglik_db, serp, tarayici
-from worker.serp_ortak import kok
+from worker.serp_ortak import anahtar, kok
 
 KUME_UZUNLUK = 10  # sonuc kumesi; ilk 10 sira karsilastirilir
 ASGARI_SONUC = 5  # altinda liste ince sayilir
@@ -127,7 +127,7 @@ def supheli_mi(cevap: dict, onceki: set[str]) -> str:
     if len(organik) < ASGARI_SONUC:
         return f"liste ince: {len(organik)} sonuc"
     if onceki:
-        kume = {kok(str(k.get("link") or "")) for k in organik[:KUME_UZUNLUK]}
+        kume = {anahtar(str(k.get("link") or "")) for k in organik[:KUME_UZUNLUK]}
         if len(kume & onceki) < ASGARI_ORTUSME:
             return "onceki temiz kumeyle ortusme yok"
     return ""
@@ -189,9 +189,14 @@ def olcum_a_yap(kelime: str, domain: str, kelime_id: int | None = None) -> dict:
         sonuc["result"] = cevap.get("result", "error")
         sonuc["rank"] = cevap.get("position")
         sonuc["mesaj"] = cevap.get("mesaj", "")
-        sonuc["kume"] = [
-            kok(str(k.get("link") or "")) for k in (cevap.get("organik") or [])[:KUME_UZUNLUK]
-        ]
+        kume: list[str] = []
+        for kayit in cevap.get("organik") or []:
+            k = anahtar(str(kayit.get("link") or ""))
+            if k and k not in kume:
+                kume.append(k)
+            if len(kume) >= KUME_UZUNLUK:
+                break
+        sonuc["kume"] = kume
 
         # Anahtar yok, kota ya da ag hatasi: suphe denetimi anlamsiz, cikilir.
         if sonuc["result"] not in ("ok", "not_found"):

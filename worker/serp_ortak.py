@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 # Iki etiketli uzantilar: yalniz son iki etiket alinirsa "com.tr" gibi bir
 # parca kalir ve o uzanti altindaki butun siteler birbiriyle eslesir.
@@ -67,3 +67,30 @@ def bos_sonuc() -> dict:
         "organik": [],
         "mesaj": "",
     }
+
+
+def anahtar(adres: str) -> str:
+    """Karsilastirma anahtari.
+
+    Google Sites sonuclari ayni kok alani (`google.com`) tasiyor; hepsi tek
+    satira dusmesin diye yol da anahtara katilir. Diger adreslerde kok yeter.
+
+    Args:
+        adres: Sonuc adresi.
+
+    Returns:
+        Anahtar; adres cozulemezse bos metin.
+    """
+    k = kok(adres)
+    if k != "google.com":
+        return k
+    try:
+        parca = urlparse(adres if "://" in adres else f"https://{adres}")
+    except ValueError:
+        return k
+    if parca.path == "/goto":
+        # Her `/goto` baglantisi ayri sonuc; sifreli jeton ayirt edici.
+        jeton = parse_qs(parca.query).get("url")
+        if jeton:
+            return f"google.com/goto/{jeton[0][:24]}"
+    return f"google.com{parca.path.rstrip('/')}"

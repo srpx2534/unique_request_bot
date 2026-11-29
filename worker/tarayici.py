@@ -24,7 +24,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from worker import guven, havuz, isinma, zehir
-from worker.serp_ortak import kok
+from worker.serp_ortak import anahtar, kok
 
 try:  # pragma: no cover - kurulum ortamina bagli
     from playwright.sync_api import sync_playwright
@@ -255,28 +255,6 @@ def _goto_coz(baglam, adres: str) -> str:
         return ""
     return son
 
-def _anahtar(adres: str) -> str:
-    """Benzersizlik anahtari.
-
-    Google Sites sonuclari ayni kok alani (`google.com`) tasiyor; hepsi tek
-    satira dusmesin diye yol da anahtara katilir. Diger adreslerde kok yeter.
-
-    Args:
-        adres: Sonuc adresi.
-
-    Returns:
-        Karsilastirma anahtari.
-    """
-    k = kok(adres)
-    if k != "google.com":
-        return k
-    try:
-        parca = urlparse(adres if "://" in adres else f"https://{adres}")
-    except ValueError:
-        return k
-    return f"google.com{parca.path.rstrip('/')}"
-
-
 def _temizle(adresler: list[str], cozucu=None) -> list[dict]:
     """Adres listesini benzersiz kok ve 1 tabanli siraya cevirir.
 
@@ -312,10 +290,10 @@ def _temizle(adresler: list[str], cozucu=None) -> list[dict]:
             adres = _cite_kok(cite)
         if not adres or _google_mu(adres):
             continue
-        anahtar = _anahtar(adres)
-        if not anahtar or anahtar in gorulen:
+        anahtar_d = anahtar(adres)
+        if not anahtar_d or anahtar_d in gorulen:
             continue
-        gorulen.add(anahtar)
+        gorulen.add(anahtar_d)
         kayitlar.append({
             "position": len(kayitlar) + 1,
             "baslik": baslik,
